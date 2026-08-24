@@ -1,0 +1,450 @@
+// Package series mirrors feather.repositories.SeriesRepository +
+// feather.services.SeriesService — same SQL, same business rules, same
+// endpoint contracts.
+package series
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"lumo-series-svc/internal/models"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Repository struct {
+	pool *pgxpool.Pool
+}
+
+func NewRepository(pool *pgxpool.Pool) *Repository {
+	return &Repository{pool: pool}
+}
+
+func scanCinemaRecordResponse(row pgx.CollectableRow) (models.CinemaRecordResponse, error) {
+	var c models.CinemaRecordResponse
+	err := row.Scan(&c.ID, &c.TmdbID, &c.Title, &c.PosterImgURL, &c.ReleaseDate, &c.TmdbRating)
+	return c, err
+}
+
+// GetThirtySeriesRawData mirrors SeriesRepository.getThirthySeriesRawData.
+// The Java native query has no LIMIT/OFFSET in its SQL text and relies on
+// Spring Data applying the Pageable as query hints (setFirstResult/
+// setMaxResults) at execution time — same effective result as an explicit
+// LIMIT/OFFSET here.
+func (r *Repository) GetThirtySeriesRawData(ctx context.Context, size, offset int) ([]models.CinemaRecordResponse, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
+		 FROM series ORDER BY created_at DESC LIMIT $1 OFFSET $2`, size, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return pgx.CollectRows(rows, scanCinemaRecordResponse)
+}
+
+func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (int64, error) {
+	var count int64
+	err := r.pool.QueryRow(ctx,
+		`SELECT count(*) FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')`,
+		title).Scan(&count)
+	return count, err
+}
+
+func (r *Repository) FindByTitleOrSearchTag(ctx context.Context, title string) ([]models.CinemaRecordResponse, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
+		 FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')`,
+		title)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return pgx.CollectRows(rows, scanCinemaRecordResponse)
+}
+
+func (r *Repository) FindSeriesCountByGenre(ctx context.Context, genre string) (int64, error) {
+	var count int64
+	err := r.pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM series WHERE LOWER(genres) LIKE LOWER('%' || $1 || '%')`, genre).Scan(&count)
+	return count, err
+}
+
+func (r *Repository) FindByGenreNextTwentySeries(ctx context.Context, genre string, size, offset int) ([]models.CinemaRecordResponse, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
+		 FROM series WHERE LOWER(genres) LIKE LOWER('%' || $1 || '%')
+		 ORDER BY created_at DESC LIMIT $2 OFFSET $3`, genre, size, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return pgx.CollectRows(rows, scanCinemaRecordResponse)
+}
+
+// DiscoverSeries mirrors SeriesRepository.discoverSeries — identical SQL,
+// including the tmdb_rating NULLIF+CAST sort trick (it's stored as text).
+func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName, sort *string, size, offset int) ([]models.CinemaRecordResponse, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT s.id, s.tmdb_id, s.title, s.poster_img_url, s.release_date, s.tmdb_rating
+		FROM series s
+		WHERE ($1::text IS NULL OR LOWER(s.genres) LIKE LOWER('%' || $1 || '%'))
+		AND ($2::text IS NULL OR s.release_date LIKE $2 || '%')
+		AND ($3::text IS NULL OR EXISTS (
+		  SELECT 1 FROM series_actors sa JOIN actors a ON a.id = sa.actor_id
+		  WHERE sa.series_id = s.id AND LOWER(a.name_in_real_life) LIKE LOWER('%' || $3 || '%')
+		))
+		ORDER BY
+		  CASE WHEN $4 = 'top_rated' THEN CAST(NULLIF(s.tmdb_rating, '') AS DOUBLE PRECISION) END DESC NULLS LAST,
+		  CASE WHEN $4 = 'oldest' THEN s.release_date END ASC,
+		  CASE WHEN $4 = 'newest' OR $4 IS NULL THEN s.release_date END DESC,
+		  s.created_at DESC
+		LIMIT $5 OFFSET $6`,
+		genre, year, actorName, sort, size, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return pgx.CollectRows(rows, scanCinemaRecordResponse)
+}
+
+func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actorName *string) (int64, error) {
+	var count int64
+	err := r.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM series s
+		WHERE ($1::text IS NULL OR LOWER(s.genres) LIKE LOWER('%' || $1 || '%'))
+		AND ($2::text IS NULL OR s.release_date LIKE $2 || '%')
+		AND ($3::text IS NULL OR EXISTS (
+		  SELECT 1 FROM series_actors sa JOIN actors a ON a.id = sa.actor_id
+		  WHERE sa.series_id = s.id AND LOWER(a.name_in_real_life) LIKE LOWER('%' || $3 || '%')
+		))`, genre, year, actorName).Scan(&count)
+	return count, err
+}
+
+const seriesColumnsSQL = `SELECT id, title, tmdb_id, poster_img_url, trailer_url, special_text,
+	search_tag, genres, description, release_date, tmdb_rating, background_img_url, created_at
+	FROM series`
+
+func scanSeries(row pgx.Row) (models.Series, error) {
+	var s models.Series
+	err := row.Scan(
+		&s.ID, &s.Title, &s.TmdbID, &s.PosterImgURL, &s.TrailerURL, &s.SpecialText,
+		&s.SearchTag, &s.Genres, &s.Description, &s.ReleaseDate, &s.TmdbRating, &s.BackgroundImgURL, &s.CreatedAt,
+	)
+	return s, err
+}
+
+// FindByTmdbID mirrors SeriesRepository.findByTmdbId — a plain (non-Optional)
+// native-query method that returns null when nothing matches, which Jackson
+// then serializes as a bare `null` JSON body (HTTP 200), not a 404. Both
+// /getSeriesByTmdbId/{tmdbId} and /get-series-details route here.
+func (r *Repository) FindByTmdbID(ctx context.Context, tmdbID string) (*models.Series, error) {
+	row := r.pool.QueryRow(ctx, seriesColumnsSQL+" WHERE tmdb_id = $1", tmdbID)
+	s, err := scanSeries(row)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &s, nil
+}
+
+// FindByID loads a series's own columns by primary key.
+func (r *Repository) FindByID(ctx context.Context, id uuid.UUID) (*models.Series, error) {
+	row := r.pool.QueryRow(ctx, seriesColumnsSQL+" WHERE id = $1", id)
+	s, err := scanSeries(row)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &s, nil
+}
+
+// FindByTitleAndPoster mirrors SeriesRepository.findByTitleAndPosterImgURL
+// — the dedup check saveSeries uses (by title+poster, not tmdb_id, even
+// though tmdb_id is also unique — preserved exactly as the Java code has it).
+func (r *Repository) FindByTitleAndPoster(ctx context.Context, title, posterImgURL string) (*models.Series, error) {
+	row := r.pool.QueryRow(ctx, seriesColumnsSQL+" WHERE title = $1 AND poster_img_url = $2", title, posterImgURL)
+	s, err := scanSeries(row)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *Repository) Count(ctx context.Context) (int64, error) {
+	var count int64
+	err := r.pool.QueryRow(ctx, "SELECT count(*) FROM series").Scan(&count)
+	return count, err
+}
+
+// GetActorLatestSeries mirrors SeriesRepository.getActorLatestSeries.
+func (r *Repository) GetActorLatestSeries(ctx context.Context, imdbID string) ([]models.ActorLatestSeries, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT s.id, s.tmdb_id, s.poster_img_url, s.title, s.tmdb_rating
+		FROM series s
+		JOIN series_actors sa ON sa.series_id = s.id
+		JOIN actors a ON sa.actor_id = a.id
+		WHERE a.imdb_id = $1`, imdbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.ActorLatestSeries
+	for rows.Next() {
+		var a models.ActorLatestSeries
+		var tmdbID, tmdbRating *string
+		if err := rows.Scan(&a.SeriesID, &tmdbID, &a.PosterURL, &a.Title, &tmdbRating); err != nil {
+			return nil, err
+		}
+		if tmdbID != nil {
+			a.TmdbID = *tmdbID
+		}
+		if tmdbRating != nil {
+			a.TmdbRating = *tmdbRating
+		}
+		a.Type = "SERIES"
+		out = append(out, a)
+	}
+	if out == nil {
+		out = []models.ActorLatestSeries{}
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) SearchSeriesMatchingResults(ctx context.Context, searchTitle string) ([]models.CinemaRecordResponse, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
+		 FROM series WHERE title ILIKE '%' || $1 || '%' LIMIT 5`, searchTitle)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return pgx.CollectRows(rows, scanCinemaRecordResponse)
+}
+
+// LoadCastList mirrors Series.castList (@ManyToMany via series_actors),
+// EAGER-loaded in Java — fetched on demand here instead.
+func (r *Repository) LoadCastList(ctx context.Context, seriesID uuid.UUID) ([]models.Actor, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT a.id, a.image_url, a.biography, a.facebook_username, a.instagram_username,
+			a.twitter_username, a.youtube_channel, a.imdb_id, a.birthday, a.known_for,
+			a.place_of_birth, a.gender, a.popularity, a.name_in_real_life
+		FROM actors a JOIN series_actors sa ON sa.actor_id = a.id
+		WHERE sa.series_id = $1`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.Actor
+	for rows.Next() {
+		var a models.Actor
+		if err := rows.Scan(&a.ID, &a.ImageURL, &a.Biography, &a.FacebookUsername, &a.InstagramUsername,
+			&a.TwitterUsername, &a.YoutubeChannel, &a.ImdbID, &a.Birthday, &a.KnownFor,
+			&a.PlaceOfBirth, &a.Gender, &a.Popularity, &a.NameInRealLife); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	if out == nil {
+		out = []models.Actor{}
+	}
+	return out, rows.Err()
+}
+
+// LoadImagesList mirrors Series.imagesList.
+func (r *Repository) LoadImagesList(ctx context.Context, seriesID uuid.UUID) ([]models.SeriesImage, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, image_type, image_url FROM series_images WHERE series_id = $1`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.SeriesImage
+	for rows.Next() {
+		var img models.SeriesImage
+		if err := rows.Scan(&img.ID, &img.ImageType, &img.ImageURL); err != nil {
+			return nil, err
+		}
+		out = append(out, img)
+	}
+	if out == nil {
+		out = []models.SeriesImage{}
+	}
+	return out, rows.Err()
+}
+
+// LoadAllEpisodes mirrors Series.allEpisodes.
+func (r *Repository) LoadAllEpisodes(ctx context.Context, seriesID uuid.UUID) ([]models.Episode, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, video_url, poster_img_url, episode_title, air_date, description,
+			runtime, tmdb_rating, season, episode_number, video_urls
+		FROM episodes WHERE series_id = $1`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []models.Episode
+	for rows.Next() {
+		var e models.Episode
+		var videoURLsRaw *string
+		if err := rows.Scan(&e.ID, &e.VideoURL, &e.PosterImgURL, &e.EpisodeTitle, &e.AirDate, &e.Description,
+			&e.Runtime, &e.TmdbRating, &e.Season, &e.EpisodeNumber, &videoURLsRaw); err != nil {
+			return nil, err
+		}
+		e.VideoURLs = decodeStringList(videoURLsRaw)
+		out = append(out, e)
+	}
+	if out == nil {
+		out = []models.Episode{}
+	}
+	return out, rows.Err()
+}
+
+// LoadSeriesComments mirrors Series.seriesComments (used only inside the
+// full Series JSON returned by /get-series-details).
+func (r *Repository) LoadSeriesComments(ctx context.Context, seriesID uuid.UUID) ([]models.SeriesComment, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, comment_text, author_username, author_full_name, author_img_url, author_id, rating, created_at
+		FROM series_comments WHERE series_id = $1 ORDER BY created_at DESC`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanComments(rows)
+}
+
+// decodeStringList mirrors StringListConverter.convertToEntityAttribute:
+// "{}" or NULL -> empty list, otherwise a "{a,b,c}" string split on commas
+// (no escaping — matches the Java converter's own limitation exactly).
+func decodeStringList(raw *string) []string {
+	if raw == nil || *raw == "" || *raw == "{}" {
+		return []string{}
+	}
+	cleaned := strings.NewReplacer("{", "", "}", "").Replace(*raw)
+	if cleaned == "" {
+		return []string{}
+	}
+	return strings.Split(cleaned, ",")
+}
+
+// InsertSeries mirrors SeriesGenerateService.saveSeries + Series.addAllImages
+// / addAllEpisodes: one series row, its images, its episodes, and the
+// series_actors links to already-managed actor ids. Runs in a transaction
+// since it's several statements that must land together.
+func (r *Repository) InsertSeries(ctx context.Context, s *models.Series, castActorIDs []uuid.UUID) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if s.ID == uuid.Nil {
+		s.ID = uuid.New()
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO series (id, title, tmdb_id, poster_img_url, trailer_url, special_text,
+			search_tag, genres, description, release_date, tmdb_rating, background_img_url, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		s.ID, s.Title, s.TmdbID, s.PosterImgURL, s.TrailerURL, s.SpecialText,
+		s.SearchTag, s.Genres, s.Description, s.ReleaseDate, s.TmdbRating, s.BackgroundImgURL, s.CreatedAt,
+	)
+	if err != nil {
+		return err
+	}
+
+	for _, img := range s.ImagesList {
+		if img.ID == uuid.Nil {
+			img.ID = uuid.New()
+		}
+		if _, err = tx.Exec(ctx,
+			`INSERT INTO series_images (id, image_type, image_url, series_id) VALUES ($1,$2,$3,$4)`,
+			img.ID, img.ImageType, img.ImageURL, s.ID); err != nil {
+			return err
+		}
+	}
+
+	for _, ep := range s.AllEpisodes {
+		if ep.ID == uuid.Nil {
+			ep.ID = uuid.New()
+		}
+		if _, err = tx.Exec(ctx, `
+			INSERT INTO episodes (id, video_url, poster_img_url, episode_title, air_date, description,
+				runtime, tmdb_rating, season, episode_number, video_urls, series_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+			ep.ID, ep.VideoURL, ep.PosterImgURL, ep.EpisodeTitle, ep.AirDate, ep.Description,
+			ep.Runtime, ep.TmdbRating, ep.Season, ep.EpisodeNumber, encodeStringList(ep.VideoURLs), s.ID); err != nil {
+			return err
+		}
+	}
+
+	for _, actorID := range castActorIDs {
+		if _, err = tx.Exec(ctx,
+			`INSERT INTO series_actors (series_id, actor_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+			s.ID, actorID); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+// encodeStringList mirrors StringListConverter.convertToDatabaseColumn.
+func encodeStringList(list []string) string {
+	if len(list) == 0 {
+		return "{}"
+	}
+	return "{" + strings.Join(list, ",") + "}"
+}
+
+// DeleteByID mirrors SeriesRepository.deleteById + flush(), as used by
+// checkForNewEpisodes. Hibernate's deleteById() loads the managed entity
+// first, so removing it cascades (cascade=ALL, orphanRemoval=true) to
+// episodes/images/comments at the ORM level — explicitly deleting the same
+// child rows here first, in FK-safe order, gets the identical end result
+// without assuming the DB's own FK constraints happen to have ON DELETE
+// CASCADE configured (uncertain from the Java side alone).
+func (r *Repository) DeleteByID(ctx context.Context, id uuid.UUID) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err = tx.Exec(ctx, `DELETE FROM series_comment_reactions WHERE comment_id IN
+		(SELECT id FROM series_comments WHERE series_id = $1)`, id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM series_comments WHERE series_id = $1", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM episodes WHERE series_id = $1", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM series_images WHERE series_id = $1", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM series_actors WHERE series_id = $1", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM series WHERE id = $1", id); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}

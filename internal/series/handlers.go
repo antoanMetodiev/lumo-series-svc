@@ -1,0 +1,363 @@
+package series
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"lumo-series-svc/internal/authmw"
+	"lumo-series-svc/internal/models"
+)
+
+// Handlers mirrors SeriesController + SeriesCommentsController +
+// ActorController — same paths, same params, same status codes.
+type Handlers struct {
+	svc *Service
+	gen *GenerateService
+}
+
+func NewHandlers(svc *Service, gen *GenerateService) *Handlers {
+	return &Handlers{svc: svc, gen: gen}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("writeJSON: %v", err)
+	}
+}
+
+func queryInt(r *http.Request, key string, def int) int {
+	v := r.URL.Query().Get(key)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+func optStr(r *http.Request, key string) *string {
+	v := r.URL.Query().Get(key)
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+// Register wires every route onto mux — mirrors the @GetMapping/@PostMapping/
+// etc. annotations exactly, path for path.
+func (h *Handlers) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /getSeriesByTmdbId/{tmdbId}", h.getSeriesByTmdbID)
+	mux.HandleFunc("POST /check-for-new-episodes", h.checkForNewEpisodes)
+	mux.HandleFunc("GET /search-series-matching-results/{searchTitle}", h.searchSeriesMatchingResults)
+	mux.HandleFunc("GET /get-searched-series-count", h.getSearchedSeriesCount)
+	mux.HandleFunc("GET /get-series-by-title", h.getSeriesByTitle)
+	mux.HandleFunc("GET /get-series-count-by-genre", h.getSeriesCountByGenre)
+	mux.HandleFunc("GET /get-next-twenty-series-by-genre", h.getNextTwentySeriesByGenre)
+	mux.HandleFunc("GET /get-next-thirty-series", h.getNextThirtySeries)
+	mux.HandleFunc("GET /get-series-details", h.getSeriesDetails)
+	mux.HandleFunc("GET /get-all-series-count", h.getAllSeriesCount)
+	mux.HandleFunc("POST /search-series", h.searchSeries)
+	mux.HandleFunc("GET /discover-series", h.discoverSeries)
+	mux.HandleFunc("GET /discover-series-count", h.discoverSeriesCount)
+	mux.HandleFunc("GET /suggest-series-actors", h.suggestSeriesActors)
+	mux.HandleFunc("GET /actor/latest-series/{imdb_id}", h.actorLatestSeries)
+
+	mux.HandleFunc("POST /post-series-comment", h.postComment)
+	mux.HandleFunc("PUT /update-series-comment", h.updateSeriesComment)
+	mux.HandleFunc("DELETE /delete-series-comment", h.deleteSeriesComment)
+	mux.HandleFunc("GET /get-next-10-series-comments", h.getNext10Comments)
+	mux.HandleFunc("PUT /react-series-comment", h.reactToComment)
+	mux.HandleFunc("GET /get-series-comments-reactions", h.getSeriesCommentsReactions)
+}
+
+// --- Series endpoints ---
+
+// getSeriesByTmdbID and getSeriesDetails both route to the same underlying
+// lookup, same as SeriesController.getSeriesByTmdbId/getConcreteSeriesDetails
+// both calling seriesService.getSeriesByTmdbId. A miss writes a bare `null`
+// JSON body with HTTP 200 — not a 404 — matching the Java native query's
+// null-returning behavior exactly.
+func (h *Handlers) getSeriesByTmdbID(w http.ResponseWriter, r *http.Request) {
+	tmdbID := r.PathValue("tmdbId")
+	h.respondSeriesByTmdbID(w, r, tmdbID)
+}
+
+func (h *Handlers) getSeriesDetails(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	h.respondSeriesByTmdbID(w, r, id)
+}
+
+func (h *Handlers) respondSeriesByTmdbID(w http.ResponseWriter, r *http.Request, tmdbID string) {
+	series, err := h.svc.GetSeriesByTmdbID(r.Context(), tmdbID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, series) // series may be nil -> encodes as JSON null
+}
+
+func (h *Handlers) checkForNewEpisodes(w http.ResponseWriter, r *http.Request) {
+	var req models.CheckForNewEpRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Matches SeriesController.checkForNewEpisodes's try/catch: errors are
+	// logged, never surfaced to the caller as a non-200 response.
+	if err := h.gen.CheckForNewEpisodes(r.Context(), req); err != nil {
+		log.Printf("checkForNewEpisodes(%q): %v", req.ID, err)
+	}
+}
+
+func (h *Handlers) searchSeriesMatchingResults(w http.ResponseWriter, r *http.Request) {
+	searchTitle := r.PathValue("searchTitle")
+	results, err := h.svc.SearchSeriesMatchingResults(r.Context(), searchTitle)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+func (h *Handlers) getSearchedSeriesCount(w http.ResponseWriter, r *http.Request) {
+	count, err := h.svc.GetSearchedSeriesCount(r.Context(), r.URL.Query().Get("title"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, count)
+}
+
+func (h *Handlers) getSeriesByTitle(w http.ResponseWriter, r *http.Request) {
+	results, err := h.svc.GetSeriesByTitle(r.Context(), r.URL.Query().Get("title"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+func (h *Handlers) getSeriesCountByGenre(w http.ResponseWriter, r *http.Request) {
+	count, err := h.svc.FindSeriesCountByGenre(r.Context(), r.URL.Query().Get("genres"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, count)
+}
+
+func (h *Handlers) getNextTwentySeriesByGenre(w http.ResponseWriter, r *http.Request) {
+	page := queryInt(r, "page", 0)
+	size := queryInt(r, "size", 20)
+	genre := r.URL.Query().Get("receivedGenre")
+
+	results, err := h.svc.GetNextTwentySeriesByGenre(r.Context(), genre, page, size)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+func (h *Handlers) getNextThirtySeries(w http.ResponseWriter, r *http.Request) {
+	page := queryInt(r, "page", 0)
+	size := queryInt(r, "size", 30)
+
+	results, err := h.svc.GetEveryThirtySeries(r.Context(), page, size)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+func (h *Handlers) getAllSeriesCount(w http.ResponseWriter, r *http.Request) {
+	count, err := h.svc.GetAllSeriesCount(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, count)
+}
+
+// searchSeries mirrors SeriesController.searchSeries — note this one binds
+// `title` as a query/form param (@RequestParam), unlike lumo-movies-svc's
+// /search-movies which reads a raw request body.
+func (h *Handlers) searchSeries(w http.ResponseWriter, r *http.Request) {
+	title := r.URL.Query().Get("title")
+	if title == "" {
+		_ = r.ParseForm()
+		title = r.PostFormValue("title")
+	}
+
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("searchSeries(%q) panic: %v", title, rec)
+			}
+		}()
+		h.gen.SearchForSeries(r.Context(), title)
+	}()
+}
+
+func (h *Handlers) discoverSeries(w http.ResponseWriter, r *http.Request) {
+	genre := optStr(r, "genre")
+	year := optStr(r, "year")
+	actorName := optStr(r, "actorName")
+	sort := optStr(r, "sort")
+	page := queryInt(r, "page", 0)
+	size := queryInt(r, "size", 30)
+
+	results, err := h.svc.GetDiscoverSeries(r.Context(), genre, year, actorName, sort, page, size)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+func (h *Handlers) discoverSeriesCount(w http.ResponseWriter, r *http.Request) {
+	genre := optStr(r, "genre")
+	year := optStr(r, "year")
+	actorName := optStr(r, "actorName")
+
+	count, err := h.svc.GetDiscoverSeriesCount(r.Context(), genre, year, actorName)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, count)
+}
+
+func (h *Handlers) suggestSeriesActors(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query().Get("query")
+	results, err := h.gen.actorsRepo.SuggestActors(r.Context(), query, 8)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+func (h *Handlers) actorLatestSeries(w http.ResponseWriter, r *http.Request) {
+	imdbID := r.PathValue("imdb_id")
+	results, err := h.svc.GetActorLatestSeries(r.Context(), imdbID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+// --- Comments endpoints (protected: post/update/delete/react) ---
+
+func (h *Handlers) postComment(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	authorID := authmw.ClerkUserID(r)
+
+	err := h.svc.PostComment(r.Context(),
+		q.Get("authorUsername"), q.Get("authorFullName"), q.Get("authorImgURL"),
+		q.Get("commentText"), q.Get("createdAt"), authorID, q.Get("movieId"))
+	if err != nil {
+		writeServiceError(w, err)
+	}
+}
+
+func (h *Handlers) updateSeriesComment(w http.ResponseWriter, r *http.Request) {
+	commentID := r.URL.Query().Get("commentId")
+	seriesID := r.URL.Query().Get("movieId")
+	commentText := r.URL.Query().Get("commentText")
+	requesterID := authmw.ClerkUserID(r)
+
+	if err := h.svc.UpdateSeriesComment(r.Context(), commentID, seriesID, commentText, requesterID); err != nil {
+		writeServiceError(w, err)
+	}
+}
+
+func (h *Handlers) deleteSeriesComment(w http.ResponseWriter, r *http.Request) {
+	commentID := r.URL.Query().Get("commentId")
+	seriesID := r.URL.Query().Get("movieId")
+	requesterID := authmw.ClerkUserID(r)
+
+	if err := h.svc.DeleteSeriesComment(r.Context(), commentID, seriesID, requesterID); err != nil {
+		writeServiceError(w, err)
+	}
+}
+
+func (h *Handlers) getNext10Comments(w http.ResponseWriter, r *http.Request) {
+	order := queryInt(r, "order", 1)
+	seriesIDStr := r.URL.Query().Get("currentCinemaRecordId")
+
+	seriesID, err := uuid.Parse(seriesIDStr)
+	if err != nil {
+		http.Error(w, "invalid currentCinemaRecordId", http.StatusInternalServerError)
+		return
+	}
+
+	comments, err := h.svc.GetNext10Comments(r.Context(), order, seriesID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, comments)
+}
+
+func (h *Handlers) reactToComment(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	requesterID := authmw.ClerkUserID(r)
+
+	err := h.svc.ReactToComment(r.Context(),
+		q.Get("commentId"), q.Get("reactionType"), requesterID,
+		q.Get("authorUsername"), q.Get("authorFullName"), q.Get("authorImgURL"))
+	if err != nil {
+		writeServiceError(w, err)
+	}
+}
+
+func (h *Handlers) getSeriesCommentsReactions(w http.ResponseWriter, r *http.Request) {
+	raw := r.URL.Query().Get("commentIds")
+	var ids []uuid.UUID
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := uuid.Parse(part)
+		if err != nil {
+			http.Error(w, "invalid commentIds", http.StatusInternalServerError)
+			return
+		}
+		ids = append(ids, id)
+	}
+
+	result, err := h.svc.GetReactionsForComments(r.Context(), ids)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, result)
+}
+
+// writeServiceError mirrors the two @ResponseStatus exceptions
+// (CommentNotFoundException -> 404, CommentNotOwnedException -> 403) —
+// anything else (including SeriesNotFoundException, which carries no
+// @ResponseStatus in the Java source) falls through to Spring's default: 500.
+func writeServiceError(w http.ResponseWriter, err error) {
+	switch err {
+	case ErrCommentNotFound:
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case ErrCommentNotOwned:
+		http.Error(w, err.Error(), http.StatusForbidden)
+	default:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}

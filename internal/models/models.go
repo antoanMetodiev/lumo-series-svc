@@ -1,0 +1,179 @@
+// Package models mirrors the Java entities/DTOs field-for-field, including
+// their exact Jackson JSON property names (which don't always match the
+// idiomatic Go name — e.g. Java's all-caps "TYPE" field), so every existing
+// consumer (lumo-api-gateway, the Next.js frontend) keeps working unchanged
+// against this Go rewrite.
+package models
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// ImageType mirrors commonData.models.enums.ImageType.
+type ImageType string
+
+const (
+	ImageTypeBackdrop ImageType = "BACKDROP"
+	ImageTypePoster   ImageType = "POSTER"
+)
+
+// ReactionType mirrors feather.models.ReactionType.
+type ReactionType string
+
+const (
+	ReactionLike    ReactionType = "LIKE"
+	ReactionDislike ReactionType = "DISLIKE"
+)
+
+// Actor mirrors commonData.models.entities.Actor — the same "actors" table
+// movies-svc reads/writes. seriesParticipations/moviesParticipations are
+// omitted entirely — those fields carry @JsonBackReference in Java, so
+// Jackson never serializes them either.
+type Actor struct {
+	ID                uuid.UUID `json:"id"`
+	ImageURL          *string   `json:"imageURL"`
+	Biography         *string   `json:"biography"`
+	FacebookUsername  *string   `json:"facebookUsername"`
+	InstagramUsername *string   `json:"instagramUsername"`
+	TwitterUsername   *string   `json:"twitterUsername"`
+	YoutubeChannel    *string   `json:"youtubeChannel"`
+	ImdbID            *string   `json:"imdbId"`
+	Birthday          *string   `json:"birthday"`
+	KnownFor          *string   `json:"knownFor"`
+	PlaceOfBirth      *string   `json:"placeOfBirth"`
+	Gender            *string   `json:"gender"`
+	Popularity        *string   `json:"popularity"`
+	NameInRealLife    string    `json:"nameInRealLife"`
+}
+
+// Episode mirrors feather.models.Episode. `series` (back reference) is omitted.
+type Episode struct {
+	ID            uuid.UUID `json:"id"`
+	VideoURL      string    `json:"videoURL"`
+	PosterImgURL  *string   `json:"posterImgURL"`
+	EpisodeTitle  *string   `json:"episodeTitle"`
+	AirDate       *string   `json:"airDate"`
+	Description   *string   `json:"description"`
+	Runtime       *string   `json:"runtime"`
+	TmdbRating    *string   `json:"tmdbRating"`
+	Season        *string   `json:"season"`
+	EpisodeNumber *string   `json:"episodeNumber"`
+	VideoURLs     []string  `json:"videoURLs"`
+}
+
+// SeriesImage mirrors feather.models.SeriesImage. No @Version field in the
+// Java entity, and `series` (back reference) is omitted.
+type SeriesImage struct {
+	ID        uuid.UUID `json:"id"`
+	ImageType ImageType `json:"imageType"`
+	ImageURL  string    `json:"imageURL"`
+}
+
+// SeriesComment mirrors feather.models.SeriesComment. No @Version field
+// here either; `series` (back reference) is omitted. `rating` is
+// legacy/unused by every current caller but kept for wire compatibility.
+type SeriesComment struct {
+	ID             uuid.UUID `json:"id"`
+	CommentText    string    `json:"commentText"`
+	AuthorUsername string    `json:"authorUsername"`
+	AuthorFullName string    `json:"authorFullName"`
+	AuthorImgURL   *string   `json:"authorImgURL"`
+	AuthorID       string    `json:"authorId"`
+	Rating         *float64  `json:"rating"`
+	CreatedAt      string    `json:"createdAt"`
+}
+
+// CommentReaction mirrors feather.models.CommentReaction.
+type CommentReaction struct {
+	ID           uuid.UUID    `json:"id"`
+	CommentID    uuid.UUID    `json:"-"`
+	UserID       string       `json:"userId"`
+	Username     string       `json:"username"`
+	FullName     string       `json:"fullName"`
+	ImgURL       *string      `json:"imgURL"`
+	ReactionType ReactionType `json:"reactionType"`
+	CreatedAt    string       `json:"createdAt"`
+}
+
+// Series mirrors feather.models.Series plus its CinemaRecord base class
+// fields, flattened — Jackson serializes inherited getters the same way as
+// the subclass's own, so the JSON is flat too. No @Version field (unlike
+// movies-svc's Movie), and no videoURL of its own — that lives per-episode.
+// Note tmdbId lives on CinemaRecord here (unique), unlike movies-svc where
+// the equivalent field is on the Movie subclass.
+type Series struct {
+	ID uuid.UUID `json:"id"`
+
+	// CinemaRecord (base class) fields:
+	Title            string    `json:"title"`
+	TmdbID           *string   `json:"tmdbId"`
+	PosterImgURL     string    `json:"posterImgURL"`
+	TrailerURL       *string   `json:"trailerURL"`
+	SpecialText      *string   `json:"specialText"`
+	SearchTag        string    `json:"searchTag"`
+	Genres           string    `json:"genres"`
+	Description      *string   `json:"description"`
+	ReleaseDate      *string   `json:"releaseDate"`
+	TmdbRating       *string   `json:"tmdbRating"`
+	BackgroundImgURL *string   `json:"backgroundImg_URL"`
+	CreatedAt        time.Time `json:"createdAt"`
+
+	CastList       []Actor         `json:"castList"`
+	AllEpisodes    []Episode       `json:"allEpisodes"`
+	ImagesList     []SeriesImage   `json:"imagesList"`
+	SeriesComments []SeriesComment `json:"seriesComments"`
+}
+
+// CinemaRecordResponse mirrors commonData.models.dtos.CinemaRecordResponse —
+// the slim shape used by every list/search/discover endpoint. No videoURL
+// (series don't have a single one — see Episode).
+type CinemaRecordResponse struct {
+	ID           uuid.UUID `json:"id"`
+	TmdbID       *string   `json:"tmdbId"`
+	Title        string    `json:"title"`
+	PosterImgURL string    `json:"posterImgURL"`
+	ReleaseDate  *string   `json:"releaseDate"`
+	TmdbRating   *string   `json:"tmdbRating"`
+}
+
+// ActorLatestSeries mirrors commonData.models.dtos.ActorLatestSeries — note
+// the literal all-caps "TYPE" JSON key: Java's field is `private String
+// TYPE`, and java.beans.Introspector.decapitalize() leaves an all-caps
+// property name untouched, so Jackson emits "TYPE", not "type".
+type ActorLatestSeries struct {
+	SeriesID    string `json:"seriesId"`
+	TmdbID      string `json:"tmdbId"`
+	VideoURL    string `json:"videoURL"`
+	PosterURL   string `json:"posterURL"`
+	Title       string `json:"title"`
+	TmdbRating  string `json:"tmdbRating"`
+	ReleaseDate string `json:"releaseDate"`
+	Type        string `json:"TYPE"`
+}
+
+// ReactorDto mirrors feather.dtos.ReactorDto.
+type ReactorDto struct {
+	UserID    string  `json:"userId"`
+	Username  string  `json:"username"`
+	FullName  string  `json:"fullName"`
+	ImgURL    *string `json:"imgURL"`
+	CreatedAt string  `json:"createdAt"`
+}
+
+// CommentReactionsResponse mirrors feather.dtos.CommentReactionsResponse.
+type CommentReactionsResponse struct {
+	Likes    []ReactorDto `json:"likes"`
+	Dislikes []ReactorDto `json:"dislikes"`
+}
+
+func NewCommentReactionsResponse() CommentReactionsResponse {
+	return CommentReactionsResponse{Likes: []ReactorDto{}, Dislikes: []ReactorDto{}}
+}
+
+// CheckForNewEpRequest mirrors feather.dtos.CheckForNewEpRequest.
+type CheckForNewEpRequest struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
