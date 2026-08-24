@@ -44,6 +44,8 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.8.1'
 
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    // Pushes JVM/process metrics to Grafana Cloud via OTLP — see application.properties.
+    implementation 'io.micrometer:micrometer-registry-otlp'
     implementation 'org.springframework.retry:spring-retry:2.0.4'
     implementation 'org.springframework.boot:spring-boot-starter-aop'
 
