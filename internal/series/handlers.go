@@ -1,6 +1,7 @@
 package series
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -199,13 +200,21 @@ func (h *Handlers) searchSeries(w http.ResponseWriter, r *http.Request) {
 		title = r.PostFormValue("title")
 	}
 
+	// Must not use r.Context() inside the goroutine: net/http cancels the
+	// request context as soon as this handler returns, which happens almost
+	// immediately here — every downstream DB write in SearchForSeries would
+	// then fail with "context canceled" after the (real, multi-second) TMDB
+	// fetches finish. WithoutCancel keeps any request-scoped values without
+	// inheriting that cancellation (same bug/fix as lumo-movies-generator-by-actors's
+	// addMoviesByActor).
+	ctx := context.WithoutCancel(r.Context())
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("searchSeries(%q) panic: %v", title, rec)
 			}
 		}()
-		h.gen.SearchForSeries(r.Context(), title)
+		h.gen.SearchForSeries(ctx, title)
 	}()
 }
 
