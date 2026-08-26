@@ -121,7 +121,9 @@ func (h *Handlers) checkForNewEpisodes(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) searchSeriesMatchingResults(w http.ResponseWriter, r *http.Request) {
 	searchTitle := r.PathValue("searchTitle")
-	results, err := h.svc.SearchSeriesMatchingResults(r.Context(), searchTitle)
+	limit := queryInt(r, "limit", 10)
+	offset := queryInt(r, "offset", 0)
+	results, err := h.svc.SearchSeriesMatchingResults(r.Context(), searchTitle, limit, offset)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
