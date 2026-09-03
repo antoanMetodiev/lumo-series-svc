@@ -322,6 +322,61 @@ func (r *Repository) LoadAllEpisodes(ctx context.Context, seriesID uuid.UUID) ([
 	return out, rows.Err()
 }
 
+// FindEpisodesWithoutSubtitles backs GET /get50episodesWithoutSubtitles: up
+// to 50 episodes still awaiting a players check, joined back to their series
+// for the tmdb_id/title/year the scraper searches filmizip.com with. Only
+// episodes whose series has a tmdb_id are eligible — that's the sole key
+// UpdateSubtitlesByEpisode has to save the checked player back with.
+func (r *Repository) FindEpisodesWithoutSubtitles(ctx context.Context) ([]models.EpisodeSubtitleCandidate, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT s.tmdb_id, s.title, s.release_date, e.season, e.episode_number
+		FROM episodes e
+		JOIN series s ON s.id = e.series_id
+		WHERE e.players_checked = false AND s.tmdb_id IS NOT NULL
+		ORDER BY s.created_at ASC,
+			CAST(NULLIF(e.season, '') AS INTEGER) ASC,
+			CAST(NULLIF(e.episode_number, '') AS INTEGER) ASC
+		LIMIT 50`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []models.EpisodeSubtitleCandidate{}
+	for rows.Next() {
+		var tmdbID, title, season, episodeNumber string
+		var releaseDate *string
+		if err := rows.Scan(&tmdbID, &title, &releaseDate, &season, &episodeNumber); err != nil {
+			return nil, err
+		}
+		year := ""
+		if releaseDate != nil && len(*releaseDate) >= 4 {
+			year = (*releaseDate)[:4]
+		}
+		out = append(out, models.EpisodeSubtitleCandidate{
+			TmdbID: tmdbID, Title: title, Year: year, Season: season, EpisodeNumber: episodeNumber,
+		})
+	}
+	return out, rows.Err()
+}
+
+// UpdateSubtitlesByEpisode backs POST /add-subtitles: looks the episode up
+// by its series' tmdb_id plus season+episode_number and saves the checked
+// player fields onto it in one statement. The bool return reports whether a
+// row actually matched, so the handler can tell "saved" from "no such
+// episode" apart.
+func (r *Repository) UpdateSubtitlesByEpisode(ctx context.Context, tmdbID, season, episodeNumber, vidmPlayerURL string, playersChecked bool) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE episodes e SET vidm_player = $4, players_checked = $5
+		FROM series s
+		WHERE e.series_id = s.id AND s.tmdb_id = $1 AND e.season = $2 AND e.episode_number = $3`,
+		tmdbID, season, episodeNumber, vidmPlayerURL, playersChecked)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // LoadSeriesComments mirrors Series.seriesComments (used only inside the
 // full Series JSON returned by /get-series-details).
 func (r *Repository) LoadSeriesComments(ctx context.Context, seriesID uuid.UUID) ([]models.SeriesComment, error) {

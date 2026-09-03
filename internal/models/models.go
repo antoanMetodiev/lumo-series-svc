@@ -126,6 +126,20 @@ type Series struct {
 	SeriesComments []SeriesComment `json:"seriesComments"`
 }
 
+// EpisodeSubtitleCandidate is the slim shape returned by
+// GET /get50episodesWithoutSubtitles — just enough for the subtitle-checking
+// pipeline (lumo-series-subtitles-svc) to look an episode up on filmizip.com
+// (by TmdbID/Title/Year/Season) and save the result back (via
+// TmdbID+Season+EpisodeNumber, through POST /add-subtitles) without pulling
+// the whole Series/Episode row. Mirrors movies-svc's SubtitleCandidate.
+type EpisodeSubtitleCandidate struct {
+	TmdbID        string `json:"tmdbId"`
+	Title         string `json:"title"`
+	Year          string `json:"year"`
+	Season        string `json:"season"`
+	EpisodeNumber string `json:"episodeNumber"`
+}
+
 // CinemaRecordResponse mirrors commonData.models.dtos.CinemaRecordResponse —
 // the slim shape used by every list/search/discover endpoint. No videoURL
 // (series don't have a single one — see Episode).

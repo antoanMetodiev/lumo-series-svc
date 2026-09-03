@@ -71,6 +71,9 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /suggest-series-actors", h.suggestSeriesActors)
 	mux.HandleFunc("GET /actor/latest-series/{imdb_id}", h.actorLatestSeries)
 
+	mux.HandleFunc("GET /get50episodesWithoutSubtitles", h.getEpisodesWithoutSubtitles)
+	mux.HandleFunc("POST /add-subtitles", h.addSubtitles)
+
 	mux.HandleFunc("POST /post-series-comment", h.postComment)
 	mux.HandleFunc("PUT /update-series-comment", h.updateSeriesComment)
 	mux.HandleFunc("DELETE /delete-series-comment", h.deleteSeriesComment)
@@ -267,6 +270,44 @@ func (h *Handlers) actorLatestSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, results)
+}
+
+func (h *Handlers) getEpisodesWithoutSubtitles(w http.ResponseWriter, r *http.Request) {
+	results, err := h.svc.GetEpisodesWithoutSubtitles(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+type addSubtitlesRequest struct {
+	TmdbID         string `json:"tmdbId"`
+	Season         string `json:"season"`
+	EpisodeNumber  string `json:"episodeNumber"`
+	VidmPlayerURL  string `json:"vidmPlayerUrl"`
+	PlayersChecked bool   `json:"playersChecked"`
+}
+
+func (h *Handlers) addSubtitles(w http.ResponseWriter, r *http.Request) {
+	var req addSubtitlesRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if req.TmdbID == "" || req.Season == "" || req.EpisodeNumber == "" {
+		http.Error(w, "tmdbId, season and episodeNumber are required", http.StatusBadRequest)
+		return
+	}
+
+	if err := h.svc.AddSubtitles(r.Context(), req.TmdbID, req.Season, req.EpisodeNumber, req.VidmPlayerURL, req.PlayersChecked); err != nil {
+		if err == ErrEpisodeNotFound {
+			http.Error(w, "Episode not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 }
 
 // --- Comments endpoints (protected: post/update/delete/react) ---

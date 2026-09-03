@@ -15,6 +15,7 @@ var (
 	ErrCommentNotFound = errors.New("comment not found")
 	ErrCommentNotOwned = errors.New("comment does not belong to requester")
 	ErrSeriesNotFound  = errors.New("series not found")
+	ErrEpisodeNotFound = errors.New("episode not found")
 )
 
 type Service struct {
@@ -66,6 +67,25 @@ func (s *Service) GetSeriesByTmdbID(ctx context.Context, tmdbID string) (*models
 
 func (s *Service) GetEveryThirtySeries(ctx context.Context, page, size int) ([]models.CinemaRecordResponse, error) {
 	return s.repo.GetThirtySeriesRawData(ctx, size, page*size)
+}
+
+// GetEpisodesWithoutSubtitles backs GET /get50episodesWithoutSubtitles.
+func (s *Service) GetEpisodesWithoutSubtitles(ctx context.Context) ([]models.EpisodeSubtitleCandidate, error) {
+	return s.repo.FindEpisodesWithoutSubtitles(ctx)
+}
+
+// AddSubtitles backs POST /add-subtitles: saves the checked vidm player URL
+// (and the players-checked flag) onto the episode matching
+// tmdbID+season+episodeNumber.
+func (s *Service) AddSubtitles(ctx context.Context, tmdbID, season, episodeNumber, vidmPlayerURL string, playersChecked bool) error {
+	found, err := s.repo.UpdateSubtitlesByEpisode(ctx, tmdbID, season, episodeNumber, vidmPlayerURL, playersChecked)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrEpisodeNotFound
+	}
+	return nil
 }
 
 func (s *Service) GetAllSeriesCount(ctx context.Context) (int64, error) {
