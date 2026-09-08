@@ -65,9 +65,36 @@ func main() {
 	mux.HandleFunc("GET /heartbeat", func(w http.ResponseWriter, r *http.Request) {
 		log.Println("==>>>>>>>>>>>>  Heartbeat request received...!")
 	})
+	// db-keepalive is separate from StartKeepAlivePing's twice-daily
+	// in-process ticker: that ticker only fires while this instance is
+	// already running, so it can't stop the DB from idling out while Render
+	// itself has the service asleep. This is a public, unauthenticated route
+	// (outside protectedPaths) meant to be hit by an external
+	// cron/lumo-api-gateway's heartbeat.StartFleetDBKeepAlive so the request
+	// itself both wakes the instance and touches the DB. Same shape as
+	// lumo-payments-svc/lumo-user-svc's own /db-keepalive.
+	mux.HandleFunc("GET /db-keepalive", func(w http.ResponseWriter, r *http.Request) {
+		pingCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		var one int
+		if err := pool.QueryRow(pingCtx, "SELECT 1").Scan(&one); err != nil {
+			log.Printf("db-keepalive: query failed: %v", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 	// management.endpoints.web.exposure.include=health — Render's own health
 	// check and any uptime monitor hit this.
 	mux.HandleFunc("GET /actuator/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":"UP"}`))
+	})
+	// Plain, non-legacy-named alias of the endpoint above -- this is what
+	// lumo-api-gateway's heartbeat.StartFleetHealthPing pings on its own
+	// 2-minute schedule to keep every downstream service warm on Render's
+	// free tier, independent of an end user ever hitting this service.
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"UP"}`))
 	})
