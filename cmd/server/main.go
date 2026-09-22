@@ -24,6 +24,7 @@ import (
 	"lumo-series-svc/internal/reqlog"
 	"lumo-series-svc/internal/series"
 	"lumo-series-svc/internal/tmdb"
+	"lumo-series-svc/internal/trending"
 )
 
 // protectedPaths mirrors SecurityConfig.PROTECTED_PATHS exactly.
@@ -60,8 +61,13 @@ func main() {
 	seriesSvc := series.NewService(seriesRepo, generateSvc)
 	seriesHandlers := series.NewHandlers(seriesSvc, generateSvc)
 
+	trendingRepo := trending.NewRepository(pool)
+	trendingSvc := trending.NewService(tmdbClient, trendingRepo, seriesRepo, generateSvc)
+	trendingHandlers := trending.NewHandlers(trendingSvc)
+
 	mux := http.NewServeMux()
 	seriesHandlers.Register(mux)
+	trendingHandlers.Register(mux)
 	mux.HandleFunc("GET /heartbeat", func(w http.ResponseWriter, r *http.Request) {
 		log.Println("==>>>>>>>>>>>>  Heartbeat request received...!")
 	})

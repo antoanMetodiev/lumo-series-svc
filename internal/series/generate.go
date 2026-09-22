@@ -52,6 +52,30 @@ func (g *GenerateService) SearchForSeries(ctx context.Context, seriesName string
 	}
 }
 
+// SearchForSeriesByID pulls one specific TMDB tv id into the catalog,
+// mirroring movies-svc's GenerateService.SearchForMovieByID. Unlike
+// SearchForSeries (which walks a /search/tv result list), /3/tv/{id}
+// returns a single object, so it goes straight to processOneSeries. Used by
+// internal/trending when a trending title isn't in the catalog yet.
+func (g *GenerateService) SearchForSeriesByID(ctx context.Context, seriesID string) {
+	if strings.TrimSpace(seriesID) == "" {
+		return
+	}
+
+	body, status, err := g.tmdb.Get(g.tmdb.URL("/3/tv/"+seriesID, ""))
+	if err != nil {
+		log.Printf("searchForSeriesById(%q): %v", seriesID, err)
+		return
+	}
+	if status != 200 || body == nil {
+		return
+	}
+
+	// searchTag is the title itself here — there's no user-typed search term
+	// to attribute this to, same as the movies-svc path.
+	g.processOneSeries(ctx, body, tmdb.Str(body, "name"))
+}
+
 func (g *GenerateService) processOneSeries(ctx context.Context, seriesJSON map[string]any, searchTag string) {
 	seriesID := tmdb.Str(seriesJSON, "id")
 	title := tmdb.Str(seriesJSON, "name")

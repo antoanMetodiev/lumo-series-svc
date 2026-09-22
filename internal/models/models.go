@@ -126,6 +126,38 @@ type Series struct {
 	SeriesComments []SeriesComment `json:"seriesComments"`
 }
 
+// TrendingSeries is the series counterpart of movies-svc's TrendingMovie —
+// one row per title on TMDB's trending-TV list, refreshed wholesale by
+// POST /find-new-trending-series. It's a separate table from `series` (not
+// a flag on it) for the same reason movies-svc keeps trending_movies apart:
+// the list is a rolling TMDB snapshot, not part of the catalog, and it
+// carries two fields the catalog has no use for — TrailerVideoURL (the
+// YouTube watch URL the homepage hero autoplays) and LogoURL (the
+// transparent title logo the hero draws instead of plain text).
+//
+// SeriesID is the TMDB tv id, the mirror of TrendingMovie.MovieID, and is
+// what links a row back to the `series` catalog row (series.tmdb_id).
+type TrendingSeries struct {
+	ID uuid.UUID `json:"id"`
+
+	Title            string    `json:"title"`
+	PosterImgURL     string    `json:"posterImgURL"`
+	SpecialText      *string   `json:"specialText"`
+	TrailerURL       *string   `json:"trailerURL"`
+	SearchTag        string    `json:"searchTag"`
+	Genres           string    `json:"genres"`
+	Description      *string   `json:"description"`
+	ReleaseDate      *string   `json:"releaseDate"`
+	TmdbRating       *string   `json:"tmdbRating"`
+	BackgroundImgURL *string   `json:"backgroundImg_URL"`
+	CreatedAt        time.Time `json:"createdAt"`
+
+	SeriesID        string  `json:"seriesId"`
+	TmdbID          string  `json:"tmdbId"`
+	TrailerVideoURL string  `json:"trailerVideoURL"`
+	LogoURL         *string `json:"logoURL"`
+}
+
 // EpisodeSubtitleCandidate is the slim shape returned by
 // GET /get50episodesWithoutSubtitles — just enough for the subtitle-checking
 // pipeline (lumo-series-subtitles-svc) to look an episode up on filmizip.com
