@@ -450,13 +450,22 @@ func (g *GenerateService) CheckForNewEpisodes(ctx context.Context, req models.Ch
 
 	time.Sleep(1 * time.Second)
 
+	// Must not run the goroutine on the caller's request context: net/http
+	// cancels it the instant the handler returns (right after this function
+	// does), so every DB write in saveSeries — FindByTitleAndPoster,
+	// actorsRepo.Save, InsertSeries — failed with "context canceled" once the
+	// multi-second TMDB fetch chain finished. The delete above had already
+	// gone through synchronously, so the observable effect was "the series
+	// vanishes and never comes back". Same bug/fix as searchSeries in
+	// handlers.go.
+	bgCtx := context.WithoutCancel(ctx)
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("checkForNewEpisodes: searchForSeries(%q) panic: %v", req.Title, rec)
 			}
 		}()
-		g.SearchForSeries(ctx, req.Title)
+		g.SearchForSeries(bgCtx, req.Title)
 	}()
 
 	return nil
