@@ -389,16 +389,30 @@ func strOrNil(s string) *string {
 }
 
 // addAllCast mirrors SeriesService.addAllCast, resolving each TMDB actor
-// against an existing DB row by (name, image) first. Capped at 26 cast
+// against an existing DB row — by imdb_id when TMDB has one, falling back to
+// (name, image) only when it doesn't. The Java original matched on
+// (name, image) alone, which re-inserted an actor every time TMDB had
+// swapped their profile picture since they were first saved. A matched row
+// keeps its id but takes the fresh TMDB fields (new picture, popularity...),
+// which saveSeries then writes back. Capped at 26 cast
 // members — the Java `count++ == 25` check runs *after* the 26th actor is
 // already added (post-increment compares the pre-increment value), so this
 // reproduces that exact off-by-one rather than a clean 25.
 func (g *GenerateService) addAllCast(ctx context.Context, allCast []models.Actor, series *models.Series) {
 	for i, actor := range allCast {
 		resolved := actor
-		existing, err := g.actorsRepo.FindByNameAndImage(ctx, actor.NameInRealLife, actor.ImageURL)
-		if err == nil && existing != nil {
-			resolved = *existing
+
+		var existing *models.Actor
+		var err error
+		if actor.ImdbID != nil {
+			existing, err = g.actorsRepo.FindByIMDBID(ctx, *actor.ImdbID)
+		} else {
+			existing, err = g.actorsRepo.FindByNameAndImage(ctx, actor.NameInRealLife, actor.ImageURL)
+		}
+		if err != nil {
+			log.Printf("addAllCast: looking up actor %q: %v", actor.NameInRealLife, err)
+		} else if existing != nil {
+			resolved.ID = existing.ID
 		}
 
 		series.CastList = append(series.CastList, resolved)
@@ -413,8 +427,9 @@ func (g *GenerateService) addAllCast(ctx context.Context, allCast []models.Actor
 // with this exact (title, poster) already exists — the Java dedup check,
 // preserved as-is even though tmdb_id (also unique) would arguably be a
 // more robust key; otherwise persist any not-yet-managed cast members
-// first (so they get a real id), then the series itself with its images,
-// episodes, and the resolved cast id links.
+// first (so they get a real id) and refresh already-known ones with the
+// TMDB data addAllCast copied onto them, then the series itself with its
+// images, episodes, and the resolved cast id links.
 func (g *GenerateService) saveSeries(ctx context.Context, title, posterImgURL string, series *models.Series) {
 	existing, err := g.repo.FindByTitleAndPoster(ctx, title, posterImgURL)
 	if err != nil {
@@ -428,13 +443,12 @@ func (g *GenerateService) saveSeries(ctx context.Context, title, posterImgURL st
 	resolvedIDs := make([]uuid.UUID, 0, len(series.CastList))
 	for i := range series.CastList {
 		actor := &series.CastList[i]
-		if actor.ID != uuid.Nil {
-			resolvedIDs = append(resolvedIDs, actor.ID)
-			continue
-		}
+		isNew := actor.ID == uuid.Nil
 		if err := g.actorsRepo.Save(ctx, actor); err != nil {
-			log.Printf("saveSeries: persisting new actor %q: %v", actor.NameInRealLife, err)
-			continue
+			log.Printf("saveSeries: persisting actor %q: %v", actor.NameInRealLife, err)
+			if isNew {
+				continue
+			}
 		}
 		resolvedIDs = append(resolvedIDs, actor.ID)
 	}

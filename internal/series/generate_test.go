@@ -498,10 +498,9 @@ func TestExtractDeepActorInfo_FullProfile(t *testing.T) {
 }
 
 // TestExtractDeepActorInfo_NoImdbID_StillReturnsActor documents the
-// deliberate difference from lumo-movies-svc: series-svc resolves duplicate
-// actors by (name, image) instead of imdb_id (see addAllCast /
-// actors.Repository.FindByNameAndImage), so an actor with no imdb_id is NOT
-// dropped here.
+// deliberate difference from lumo-movies-svc: an actor with no imdb_id is
+// NOT dropped here — addAllCast falls back to resolving them by
+// (name, image) via actors.Repository.FindByNameAndImage.
 func TestExtractDeepActorInfo_NoImdbID_StillReturnsActor(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"name": "Nobody Famous", "external_ids": {}}`))

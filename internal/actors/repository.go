@@ -34,18 +34,41 @@ const actorColumns = "id, image_url, biography, facebook_username, instagram_use
 	"twitter_username, youtube_channel, imdb_id, birthday, known_for, place_of_birth, " +
 	"gender, popularity, name_in_real_life"
 
-// FindByNameAndImage mirrors ActorRepository.findByNameInRealLifeAndImageURL
-// — series-svc's own way of recognizing an already-known actor (movies-svc
-// resolves by imdb_id instead; different Java codebases, different choice,
-// both preserved as-is).
-func (r *Repository) FindByNameAndImage(ctx context.Context, name string, imageURL *string) (*models.Actor, error) {
-	rows, err := r.pool.Query(ctx, "SELECT "+actorColumns+" FROM actors WHERE name_in_real_life = $1 AND image_url = $2", name, imageURL)
+// FindByIMDBID is the primary way addAllCast recognizes an already-known
+// actor. TMDB swaps actors' profile pictures over time, so the old
+// (name, image) lookup below missed anyone whose photo had changed since
+// they were first saved and inserted them again — e.g. three rows for the
+// same nm2858875. Takes the first row (lowest id, so the pick is stable)
+// rather than requiring exactly one, so leftover duplicates can't turn a
+// lookup error into yet another insert.
+func (r *Repository) FindByIMDBID(ctx context.Context, imdbID string) (*models.Actor, error) {
+	rows, err := r.pool.Query(ctx, "SELECT "+actorColumns+" FROM actors WHERE imdb_id = $1 ORDER BY id LIMIT 1", imdbID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	a, err := pgx.CollectExactlyOneRow(rows, scanActor)
+	a, err := pgx.CollectOneRow(rows, scanActor)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &a, nil
+}
+
+// FindByNameAndImage mirrors ActorRepository.findByNameInRealLifeAndImageURL
+// — now only the fallback for actors TMDB has no imdb_id for. Same
+// first-row-wins rule as FindByIMDBID.
+func (r *Repository) FindByNameAndImage(ctx context.Context, name string, imageURL *string) (*models.Actor, error) {
+	rows, err := r.pool.Query(ctx, "SELECT "+actorColumns+" FROM actors WHERE name_in_real_life = $1 AND image_url = $2 ORDER BY id LIMIT 1", name, imageURL)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	a, err := pgx.CollectOneRow(rows, scanActor)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, nil
