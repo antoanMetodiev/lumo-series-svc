@@ -6,6 +6,7 @@ package series
 import (
 	"context"
 	"errors"
+	"lumo-series-svc/internal/enrich"
 	"strings"
 
 	"github.com/google/uuid"
@@ -465,7 +466,15 @@ func (r *Repository) InsertSeries(ctx context.Context, s *models.Series, castAct
 		}
 	}
 
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	// Translations, artwork and facts for the new title — in the background
+	// (internal/enrich); the sync in tools/translations-backfill catches misses.
+	if s.TmdbID != nil {
+		enrich.Title(r.pool, "tv", *s.TmdbID)
+	}
+	return nil
 }
 
 // encodeStringList mirrors StringListConverter.convertToDatabaseColumn.

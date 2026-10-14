@@ -9,6 +9,7 @@ package trending
 import (
 	"context"
 	"errors"
+	"lumo-series-svc/internal/enrich"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -96,7 +97,13 @@ func (r *Repository) Save(ctx context.Context, t *models.TrendingSeries) error {
 		t.ID, t.Title, t.PosterImgURL, t.SpecialText, t.TrailerURL,
 		t.SearchTag, t.Genres, t.Description, t.ReleaseDate, t.TmdbRating, t.BackgroundImgURL, t.CreatedAt,
 		t.SeriesID, t.TrailerVideoURL, t.LogoURL)
-	return err
+	if err != nil {
+		return err
+	}
+	// Translations, artwork and facts for the new title — in the background
+	// (internal/enrich); the sync in tools/translations-backfill catches misses.
+	enrich.Title(r.pool, "tv", t.SeriesID)
+	return nil
 }
 
 func (r *Repository) DeleteAll(ctx context.Context) error {
