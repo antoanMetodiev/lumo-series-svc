@@ -20,6 +20,7 @@ import (
 	"lumo-series-svc/internal/authmw"
 	"lumo-series-svc/internal/config"
 	"lumo-series-svc/internal/dbx"
+	"lumo-series-svc/internal/i18n"
 	"lumo-series-svc/internal/metrics"
 	"lumo-series-svc/internal/reqlog"
 	"lumo-series-svc/internal/series"
@@ -59,11 +60,12 @@ func main() {
 	seriesRepo := series.NewRepository(pool)
 	generateSvc := series.NewGenerateService(tmdbClient, seriesRepo, actorsRepo)
 	seriesSvc := series.NewService(seriesRepo, generateSvc)
-	seriesHandlers := series.NewHandlers(seriesSvc, generateSvc)
+	translator := i18n.New(pool, "tv")
+	seriesHandlers := series.NewHandlers(seriesSvc, generateSvc).WithTranslator(translator)
 
 	trendingRepo := trending.NewRepository(pool)
 	trendingSvc := trending.NewService(tmdbClient, trendingRepo, seriesRepo, generateSvc)
-	trendingHandlers := trending.NewHandlers(trendingSvc)
+	trendingHandlers := trending.NewHandlers(trendingSvc).WithTranslator(translator)
 
 	mux := http.NewServeMux()
 	seriesHandlers.Register(mux)

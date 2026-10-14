@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"lumo-series-svc/internal/authmw"
+	"lumo-series-svc/internal/i18n"
 	"lumo-series-svc/internal/models"
 )
 
@@ -19,6 +20,13 @@ import (
 type Handlers struct {
 	svc *Service
 	gen *GenerateService
+	tr  *i18n.Translator
+}
+
+// WithTranslator turns on ?lang=bg|el|es for the catalog's read endpoints.
+func (h *Handlers) WithTranslator(tr *i18n.Translator) *Handlers {
+	h.tr = tr
+	return h
 }
 
 func NewHandlers(svc *Service, gen *GenerateService) *Handlers {
@@ -105,7 +113,7 @@ func (h *Handlers) respondSeriesByTmdbID(w http.ResponseWriter, r *http.Request,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, series) // series may be nil -> encodes as JSON null
+	h.tr.WriteJSON(w, r, series) // series may be nil -> encodes as JSON null
 }
 
 func (h *Handlers) checkForNewEpisodes(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +139,7 @@ func (h *Handlers) searchSeriesMatchingResults(w http.ResponseWriter, r *http.Re
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, results)
+	h.tr.WriteJSON(w, r, results)
 }
 
 func (h *Handlers) getSearchedSeriesCount(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +157,7 @@ func (h *Handlers) getSeriesByTitle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, results)
+	h.tr.WriteJSON(w, r, results)
 }
 
 func (h *Handlers) getSeriesCountByGenre(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +179,7 @@ func (h *Handlers) getNextTwentySeriesByGenre(w http.ResponseWriter, r *http.Req
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, results)
+	h.tr.WriteJSON(w, r, results)
 }
 
 func (h *Handlers) getNextThirtySeries(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +191,7 @@ func (h *Handlers) getNextThirtySeries(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, results)
+	h.tr.WriteJSON(w, r, results)
 }
 
 func (h *Handlers) getAllSeriesCount(w http.ResponseWriter, r *http.Request) {
@@ -236,7 +244,7 @@ func (h *Handlers) discoverSeries(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, results)
+	h.tr.WriteJSON(w, r, results)
 }
 
 func (h *Handlers) discoverSeriesCount(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +277,7 @@ func (h *Handlers) actorLatestSeries(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, results)
+	h.tr.WriteJSON(w, r, results)
 }
 
 func (h *Handlers) getEpisodesWithoutSubtitles(w http.ResponseWriter, r *http.Request) {

@@ -50,7 +50,8 @@ func (r *Repository) GetThirtySeriesRawData(ctx context.Context, size, offset in
 func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (int64, error) {
 	var count int64
 	err := r.pool.QueryRow(ctx,
-		`SELECT count(*) FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')`,
+		`SELECT count(*) FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')
+		   OR tmdb_id IN (SELECT tmdb_id FROM title_translations WHERE kind = 'tv' AND LOWER(title) LIKE LOWER('%' || $1 || '%'))`,
 		title).Scan(&count)
 	return count, err
 }
@@ -58,7 +59,8 @@ func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (
 func (r *Repository) FindByTitleOrSearchTag(ctx context.Context, title string) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
-		 FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')`,
+		 FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')
+		   OR tmdb_id IN (SELECT tmdb_id FROM title_translations WHERE kind = 'tv' AND LOWER(title) LIKE LOWER('%' || $1 || '%'))`,
 		title)
 	if err != nil {
 		return nil, err
