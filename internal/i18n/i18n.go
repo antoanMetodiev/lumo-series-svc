@@ -127,6 +127,7 @@ func (t *Translator) Localize(ctx context.Context, lang string, v any) (any, err
 		}
 		// The language's own artwork / trailer, where TMDB has one.
 		replaceIfPresent(record, "posterImgURL", text.poster)
+		replaceIfPresent(record, "posterURL", text.poster)
 		replaceIfPresent(record, "backgroundImg_URL", text.backdrop)
 		replaceIfPresent(record, "logoURL", fullImageURL(text.logo))
 		replaceIfPresent(record, "trailerURL", text.trailer)
