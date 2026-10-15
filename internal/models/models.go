@@ -164,12 +164,18 @@ type TrendingSeries struct {
 // (by TmdbID/Title/Year/Season) and save the result back (via
 // TmdbID+Season+EpisodeNumber, through POST /add-subtitles) without pulling
 // the whole Series/Episode row. Mirrors movies-svc's SubtitleCandidate.
+//
+// OriginalTitle/OriginalLanguage come from title_facts (null until the
+// translations sync has reached the series): a non-English series is often
+// listed under its original title on the subtitle sites.
 type EpisodeSubtitleCandidate struct {
-	TmdbID        string `json:"tmdbId"`
-	Title         string `json:"title"`
-	Year          string `json:"year"`
-	Season        string `json:"season"`
-	EpisodeNumber string `json:"episodeNumber"`
+	TmdbID           string  `json:"tmdbId"`
+	Title            string  `json:"title"`
+	Year             string  `json:"year"`
+	Season           string  `json:"season"`
+	EpisodeNumber    string  `json:"episodeNumber"`
+	OriginalTitle    *string `json:"originalTitle"`
+	OriginalLanguage *string `json:"originalLanguage"`
 }
 
 // CinemaRecordResponse mirrors commonData.models.dtos.CinemaRecordResponse —

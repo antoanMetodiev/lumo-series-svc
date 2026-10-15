@@ -332,9 +332,11 @@ func (r *Repository) LoadAllEpisodes(ctx context.Context, seriesID uuid.UUID) ([
 // UpdateSubtitlesByEpisode has to save the checked player back with.
 func (r *Repository) FindEpisodesWithoutSubtitles(ctx context.Context) ([]models.EpisodeSubtitleCandidate, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT s.tmdb_id, s.title, s.release_date, e.season, e.episode_number
+		SELECT s.tmdb_id, s.title, s.release_date, e.season, e.episode_number,
+		       f.original_title, f.original_language
 		FROM episodes e
 		JOIN series s ON s.id = e.series_id
+		LEFT JOIN title_facts f ON f.kind = 'tv' AND f.tmdb_id = s.tmdb_id
 		WHERE e.players_checked = false AND s.tmdb_id IS NOT NULL
 		ORDER BY s.created_at ASC,
 			CAST(NULLIF(e.season, '') AS INTEGER) ASC,
@@ -343,22 +345,59 @@ func (r *Repository) FindEpisodesWithoutSubtitles(ctx context.Context) ([]models
 	if err != nil {
 		return nil, err
 	}
+	return scanEpisodeSubtitleCandidates(rows)
+}
+
+// FindEpisodesForSubtitleBackfill backs GET /get-episodes-for-subtitle-backfill:
+// every episode of the next seriesLimit series by tmdb_id (text order) after
+// the given one — "" for the first page; pass the last row's TmdbID next.
+// Paging by series rather than by episode keeps each series (and so each
+// season page the scraper opens) in one response. A series without episodes
+// still yields one row with empty Season/EpisodeNumber, so the cursor can
+// move past it. Which episodes already have a subtitle lives in the
+// scraper's own database, so filtering those is left to it.
+func (r *Repository) FindEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int) ([]models.EpisodeSubtitleCandidate, error) {
+	rows, err := r.pool.Query(ctx, `
+		WITH next_series AS (
+			SELECT DISTINCT ON (tmdb_id) id, tmdb_id, title, release_date
+			FROM series
+			WHERE tmdb_id IS NOT NULL AND tmdb_id > $1
+			ORDER BY tmdb_id, created_at
+			LIMIT $2
+		)
+		SELECT ns.tmdb_id, ns.title, ns.release_date,
+		       COALESCE(e.season, ''), COALESCE(e.episode_number, ''),
+		       f.original_title, f.original_language
+		FROM next_series ns
+		LEFT JOIN episodes e ON e.series_id = ns.id
+		LEFT JOIN title_facts f ON f.kind = 'tv' AND f.tmdb_id = ns.tmdb_id
+		ORDER BY ns.tmdb_id,
+			CAST(NULLIF(e.season, '') AS INTEGER) ASC,
+			CAST(NULLIF(e.episode_number, '') AS INTEGER) ASC`, after, seriesLimit)
+	if err != nil {
+		return nil, err
+	}
+	return scanEpisodeSubtitleCandidates(rows)
+}
+
+// scanEpisodeSubtitleCandidates reads (tmdb_id, title, release_date, season,
+// episode_number, original_title, original_language) rows. Year is
+// release_date's first 4 characters, "" when it's missing.
+func scanEpisodeSubtitleCandidates(rows pgx.Rows) ([]models.EpisodeSubtitleCandidate, error) {
 	defer rows.Close()
 
 	out := []models.EpisodeSubtitleCandidate{}
 	for rows.Next() {
-		var tmdbID, title, season, episodeNumber string
+		var c models.EpisodeSubtitleCandidate
 		var releaseDate *string
-		if err := rows.Scan(&tmdbID, &title, &releaseDate, &season, &episodeNumber); err != nil {
+		if err := rows.Scan(&c.TmdbID, &c.Title, &releaseDate, &c.Season, &c.EpisodeNumber,
+			&c.OriginalTitle, &c.OriginalLanguage); err != nil {
 			return nil, err
 		}
-		year := ""
 		if releaseDate != nil && len(*releaseDate) >= 4 {
-			year = (*releaseDate)[:4]
+			c.Year = (*releaseDate)[:4]
 		}
-		out = append(out, models.EpisodeSubtitleCandidate{
-			TmdbID: tmdbID, Title: title, Year: year, Season: season, EpisodeNumber: episodeNumber,
-		})
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

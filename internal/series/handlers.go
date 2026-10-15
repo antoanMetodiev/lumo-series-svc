@@ -82,6 +82,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /actor/latest-series/{imdb_id}", h.actorLatestSeries)
 
 	mux.HandleFunc("GET /get50episodesWithoutSubtitles", h.getEpisodesWithoutSubtitles)
+	mux.HandleFunc("GET /get-episodes-for-subtitle-backfill", h.getEpisodesForSubtitleBackfill)
 	mux.HandleFunc("POST /add-subtitles", h.addSubtitles)
 
 	mux.HandleFunc("POST /post-series-comment", h.postComment)
@@ -284,6 +285,20 @@ func (h *Handlers) actorLatestSeries(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) getEpisodesWithoutSubtitles(w http.ResponseWriter, r *http.Request) {
 	results, err := h.svc.GetEpisodesWithoutSubtitles(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
+// getEpisodesForSubtitleBackfill pages through the whole catalog for
+// lumo-series-subtitles-svc's one-off backfill: ?after=<last tmdbId of the
+// previous page> (empty for the first), ?series = series per page, default
+// 5, clamped to 1..50. An empty array means the end.
+func (h *Handlers) getEpisodesForSubtitleBackfill(w http.ResponseWriter, r *http.Request) {
+	seriesLimit := min(max(queryInt(r, "series", 5), 1), 50)
+	results, err := h.svc.GetEpisodesForSubtitleBackfill(r.Context(), r.URL.Query().Get("after"), seriesLimit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -69,6 +69,11 @@ func (s *Service) GetEveryThirtySeries(ctx context.Context, page, size int) ([]m
 	return s.repo.GetThirtySeriesRawData(ctx, size, page*size)
 }
 
+// GetEpisodesForSubtitleBackfill backs GET /get-episodes-for-subtitle-backfill.
+func (s *Service) GetEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int) ([]models.EpisodeSubtitleCandidate, error) {
+	return s.repo.FindEpisodesForSubtitleBackfill(ctx, after, seriesLimit)
+}
+
 // GetEpisodesWithoutSubtitles backs GET /get50episodesWithoutSubtitles.
 func (s *Service) GetEpisodesWithoutSubtitles(ctx context.Context) ([]models.EpisodeSubtitleCandidate, error) {
 	return s.repo.FindEpisodesWithoutSubtitles(ctx)
