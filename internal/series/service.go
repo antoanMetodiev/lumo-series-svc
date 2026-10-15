@@ -70,8 +70,20 @@ func (s *Service) GetEveryThirtySeries(ctx context.Context, page, size int) ([]m
 }
 
 // GetEpisodesForSubtitleBackfill backs GET /get-episodes-for-subtitle-backfill.
-func (s *Service) GetEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int) ([]models.EpisodeSubtitleCandidate, error) {
-	return s.repo.FindEpisodesForSubtitleBackfill(ctx, after, seriesLimit)
+func (s *Service) GetEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int, provider string) ([]models.EpisodeSubtitleCandidate, error) {
+	return s.repo.FindEpisodesForSubtitleBackfill(ctx, after, seriesLimit, provider)
+}
+
+// SubtitleProviders are the names POST /mark-subtitle-checked accepts.
+var SubtitleProviders = map[string]bool{
+	"ZenoPlay":     true,
+	"FilmiZip":     true,
+	"VsichkiFilmi": true,
+}
+
+// MarkEpisodesSubtitleChecked backs POST /mark-subtitle-checked.
+func (s *Service) MarkEpisodesSubtitleChecked(ctx context.Context, tmdbID, provider string, seasons, episodes []int32) (int64, error) {
+	return s.repo.MarkEpisodesSubtitleChecked(ctx, tmdbID, provider, seasons, episodes)
 }
 
 // GetEpisodesWithoutSubtitles backs GET /get50episodesWithoutSubtitles.

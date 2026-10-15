@@ -353,10 +353,12 @@ func (r *Repository) FindEpisodesWithoutSubtitles(ctx context.Context) ([]models
 // the given one — "" for the first page; pass the last row's TmdbID next.
 // Paging by series rather than by episode keeps each series (and so each
 // season page the scraper opens) in one response. A series without episodes
-// still yields one row with empty Season/EpisodeNumber, so the cursor can
-// move past it. Which episodes already have a subtitle lives in the
-// scraper's own database, so filtering those is left to it.
-func (r *Repository) FindEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int) ([]models.EpisodeSubtitleCandidate, error) {
+// — or, with a provider, without episodes that provider hasn't checked yet
+// (subtitle_checked_by, see MarkEpisodesSubtitleChecked) — still yields one
+// row with empty Season/EpisodeNumber, so the cursor can move past it.
+// Which episodes already have a subtitle lives in the scraper's own
+// database, so filtering those is left to it.
+func (r *Repository) FindEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int, provider string) ([]models.EpisodeSubtitleCandidate, error) {
 	rows, err := r.pool.Query(ctx, `
 		WITH next_series AS (
 			SELECT DISTINCT ON (tmdb_id) id, tmdb_id, title, release_date
@@ -370,10 +372,11 @@ func (r *Repository) FindEpisodesForSubtitleBackfill(ctx context.Context, after 
 		       f.original_title, f.original_language
 		FROM next_series ns
 		LEFT JOIN episodes e ON e.series_id = ns.id
+			AND ($3 = '' OR NOT ($3 = ANY(e.subtitle_checked_by)))
 		LEFT JOIN title_facts f ON f.kind = 'tv' AND f.tmdb_id = ns.tmdb_id
 		ORDER BY ns.tmdb_id,
 			CAST(NULLIF(e.season, '') AS INTEGER) ASC,
-			CAST(NULLIF(e.episode_number, '') AS INTEGER) ASC`, after, seriesLimit)
+			CAST(NULLIF(e.episode_number, '') AS INTEGER) ASC`, after, seriesLimit, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -400,6 +403,29 @@ func scanEpisodeSubtitleCandidates(rows pgx.Rows) ([]models.EpisodeSubtitleCandi
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// MarkEpisodesSubtitleChecked backs POST /mark-subtitle-checked: records
+// that a subtitle provider has looked these episodes of one series up
+// (found a subtitle or not), so the backfill doesn't hand them to that
+// provider again. seasons[i]/episodes[i] form one episode. Idempotent.
+// Returns how many episode rows matched.
+func (r *Repository) MarkEpisodesSubtitleChecked(ctx context.Context, tmdbID, provider string, seasons, episodes []int32) (int64, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE episodes e
+		SET subtitle_checked_by = CASE
+			WHEN $2 = ANY(e.subtitle_checked_by) THEN e.subtitle_checked_by
+			ELSE array_append(e.subtitle_checked_by, $2)
+		END
+		FROM series s, unnest($3::int[], $4::int[]) AS w(season, episode_number)
+		WHERE e.series_id = s.id AND s.tmdb_id = $1
+		  AND CAST(NULLIF(e.season, '') AS INTEGER) = w.season
+		  AND CAST(NULLIF(e.episode_number, '') AS INTEGER) = w.episode_number`,
+		tmdbID, provider, seasons, episodes)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // UpdateSubtitlesByEpisode backs POST /add-subtitles: looks the episode up

@@ -83,6 +83,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /get50episodesWithoutSubtitles", h.getEpisodesWithoutSubtitles)
 	mux.HandleFunc("GET /get-episodes-for-subtitle-backfill", h.getEpisodesForSubtitleBackfill)
+	mux.HandleFunc("POST /mark-subtitle-checked", h.markSubtitleChecked)
 	mux.HandleFunc("POST /add-subtitles", h.addSubtitles)
 
 	mux.HandleFunc("POST /post-series-comment", h.postComment)
@@ -293,17 +294,62 @@ func (h *Handlers) getEpisodesWithoutSubtitles(w http.ResponseWriter, r *http.Re
 }
 
 // getEpisodesForSubtitleBackfill pages through the whole catalog for
-// lumo-series-subtitles-svc's one-off backfill: ?after=<last tmdbId of the
-// previous page> (empty for the first), ?series = series per page, default
-// 5, clamped to 1..50. An empty array means the end.
+// lumo-series-subtitles-svc's backfill: ?after=<last tmdbId of the previous
+// page> (empty for the first), ?series = series per page, default 5,
+// clamped to 1..50, ?provider=<name> leaves out the episodes that provider
+// already checked. An empty array means the end.
 func (h *Handlers) getEpisodesForSubtitleBackfill(w http.ResponseWriter, r *http.Request) {
 	seriesLimit := min(max(queryInt(r, "series", 5), 1), 50)
-	results, err := h.svc.GetEpisodesForSubtitleBackfill(r.Context(), r.URL.Query().Get("after"), seriesLimit)
+	provider := r.URL.Query().Get("provider")
+	if provider != "" && !SubtitleProviders[provider] {
+		http.Error(w, "unknown provider", http.StatusBadRequest)
+		return
+	}
+	results, err := h.svc.GetEpisodesForSubtitleBackfill(r.Context(), r.URL.Query().Get("after"), seriesLimit, provider)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, results)
+}
+
+type markSubtitleCheckedRequest struct {
+	TmdbID   string `json:"tmdbId"`
+	Provider string `json:"provider"`
+	Episodes []struct {
+		Season        int32 `json:"season"`
+		EpisodeNumber int32 `json:"episodeNumber"`
+	} `json:"episodes"`
+}
+
+// markSubtitleChecked records that a subtitle provider looked some episodes
+// of one series up — lumo-series-subtitles-svc calls it after every lookup
+// that got a real answer (found, not on the site, no Bulgarian subtitle),
+// never after an error, so failed lookups get retried. Answers
+// {"marked": <episode rows matched>}.
+func (h *Handlers) markSubtitleChecked(w http.ResponseWriter, r *http.Request) {
+	var req markSubtitleCheckedRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if req.TmdbID == "" || !SubtitleProviders[req.Provider] || len(req.Episodes) == 0 {
+		http.Error(w, "tmdbId, a known provider and episodes are required", http.StatusBadRequest)
+		return
+	}
+
+	seasons := make([]int32, len(req.Episodes))
+	episodes := make([]int32, len(req.Episodes))
+	for i, e := range req.Episodes {
+		seasons[i], episodes[i] = e.Season, e.EpisodeNumber
+	}
+
+	marked, err := h.svc.MarkEpisodesSubtitleChecked(r.Context(), req.TmdbID, req.Provider, seasons, episodes)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]int64{"marked": marked})
 }
 
 type addSubtitlesRequest struct {
