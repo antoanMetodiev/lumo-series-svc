@@ -28,7 +28,7 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 
 func scanCinemaRecordResponse(row pgx.CollectableRow) (models.CinemaRecordResponse, error) {
 	var c models.CinemaRecordResponse
-	err := row.Scan(&c.ID, &c.TmdbID, &c.Title, &c.PosterImgURL, &c.ReleaseDate, &c.TmdbRating)
+	err := row.Scan(&c.ID, &c.TmdbID, &c.Title, &c.PosterImgURL, &c.ReleaseDate, &c.TmdbRating, &c.Genres, &c.SpecialText)
 	return c, err
 }
 
@@ -39,7 +39,7 @@ func scanCinemaRecordResponse(row pgx.CollectableRow) (models.CinemaRecordRespon
 // LIMIT/OFFSET here.
 func (r *Repository) GetThirtySeriesRawData(ctx context.Context, size, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text
 		 FROM series ORDER BY created_at DESC LIMIT $1 OFFSET $2`, size, offset)
 	if err != nil {
 		return nil, err
@@ -59,7 +59,7 @@ func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (
 
 func (r *Repository) FindByTitleOrSearchTag(ctx context.Context, title string) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text
 		 FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')
 		   OR tmdb_id IN (SELECT tmdb_id FROM title_translations WHERE kind = 'tv' AND LOWER(title) LIKE LOWER('%' || $1 || '%'))`,
 		title)
@@ -79,7 +79,7 @@ func (r *Repository) FindSeriesCountByGenre(ctx context.Context, genre string) (
 
 func (r *Repository) FindByGenreNextTwentySeries(ctx context.Context, genre string, size, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text
 		 FROM series WHERE LOWER(genres) LIKE LOWER('%' || $1 || '%')
 		 ORDER BY created_at DESC LIMIT $2 OFFSET $3`, genre, size, offset)
 	if err != nil {
@@ -93,7 +93,7 @@ func (r *Repository) FindByGenreNextTwentySeries(ctx context.Context, genre stri
 // including the tmdb_rating NULLIF+CAST sort trick (it's stored as text).
 func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName, sort *string, size, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT s.id, s.tmdb_id, s.title, s.poster_img_url, s.release_date, s.tmdb_rating
+		SELECT s.id, s.tmdb_id, s.title, s.poster_img_url, s.release_date, s.tmdb_rating, s.genres, s.special_text
 		FROM series s
 		WHERE ($1::text IS NULL OR LOWER(s.genres) LIKE LOWER('%' || $1 || '%'))
 		AND ($2::text IS NULL OR s.release_date LIKE $2 || '%')
@@ -235,7 +235,7 @@ func (r *Repository) GetActorLatestSeries(ctx context.Context, imdbID string) ([
 // calls, which would skip or duplicate rows across pages.
 func (r *Repository) SearchSeriesMatchingResults(ctx context.Context, searchTitle string, limit, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text
 		 FROM series WHERE title ILIKE '%' || $1 || '%' ORDER BY title ASC LIMIT $2 OFFSET $3`, searchTitle, limit, offset)
 	if err != nil {
 		return nil, err

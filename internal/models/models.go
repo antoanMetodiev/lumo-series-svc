@@ -188,6 +188,9 @@ type CinemaRecordResponse struct {
 	PosterImgURL string    `json:"posterImgURL"`
 	ReleaseDate  *string   `json:"releaseDate"`
 	TmdbRating   *string   `json:"tmdbRating"`
+	// Genres and SpecialText (the tagline) are shown on the website's list cards.
+	Genres      *string `json:"genres"`
+	SpecialText *string `json:"specialText"`
 }
 
 // ActorLatestSeries mirrors commonData.models.dtos.ActorLatestSeries — note
