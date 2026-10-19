@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -83,6 +84,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /get50episodesWithoutSubtitles", h.getEpisodesWithoutSubtitles)
 	mux.HandleFunc("GET /get-episodes-for-subtitle-backfill", h.getEpisodesForSubtitleBackfill)
+	mux.HandleFunc("GET /get-recent-episodes-for-subtitle-recheck", h.getRecentEpisodesForSubtitleRecheck)
 	mux.HandleFunc("POST /mark-subtitle-checked", h.markSubtitleChecked)
 	mux.HandleFunc("POST /add-subtitles", h.addSubtitles)
 
@@ -293,6 +295,19 @@ func (h *Handlers) getEpisodesWithoutSubtitles(w http.ResponseWriter, r *http.Re
 	writeJSON(w, results)
 }
 
+// getRecentEpisodesForSubtitleRecheck lets lumo-series-subtitles-svc's
+// periodic recheck revisit fresh episodes it already checked once. ?months
+// defaults to 6 and is clamped to 1..24.
+func (h *Handlers) getRecentEpisodesForSubtitleRecheck(w http.ResponseWriter, r *http.Request) {
+	months := min(max(queryInt(r, "months", 6), 1), 24)
+	results, err := h.svc.GetRecentEpisodesForSubtitleRecheck(r.Context(), months, time.Now())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
+}
+
 // getEpisodesForSubtitleBackfill pages through the whole catalog for
 // lumo-series-subtitles-svc's backfill: ?after=<last tmdbId of the previous
 // page> (empty for the first), ?series = series per page, default 5,
@@ -356,7 +371,6 @@ type addSubtitlesRequest struct {
 	TmdbID         string `json:"tmdbId"`
 	Season         string `json:"season"`
 	EpisodeNumber  string `json:"episodeNumber"`
-	VidmPlayerURL  string `json:"vidmPlayerUrl"`
 	PlayersChecked bool   `json:"playersChecked"`
 }
 
@@ -371,7 +385,7 @@ func (h *Handlers) addSubtitles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.svc.AddSubtitles(r.Context(), req.TmdbID, req.Season, req.EpisodeNumber, req.VidmPlayerURL, req.PlayersChecked); err != nil {
+	if err := h.svc.AddSubtitles(r.Context(), req.TmdbID, req.Season, req.EpisodeNumber, req.PlayersChecked); err != nil {
 		if err == ErrEpisodeNotFound {
 			http.Error(w, "Episode not found", http.StatusNotFound)
 			return

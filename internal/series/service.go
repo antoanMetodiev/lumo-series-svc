@@ -69,6 +69,15 @@ func (s *Service) GetEveryThirtySeries(ctx context.Context, page, size int) ([]m
 	return s.repo.GetThirtySeriesRawData(ctx, size, page*size)
 }
 
+// GetRecentEpisodesForSubtitleRecheck backs GET
+// /get-recent-episodes-for-subtitle-recheck: episodes that aired in the last
+// `months` months, up to and including today.
+func (s *Service) GetRecentEpisodesForSubtitleRecheck(ctx context.Context, months int, now time.Time) ([]models.EpisodeSubtitleCandidate, error) {
+	until := now.UTC().Format("2006-01-02")
+	since := now.UTC().AddDate(0, -months, 0).Format("2006-01-02")
+	return s.repo.FindRecentEpisodesForSubtitleRecheck(ctx, since, until)
+}
+
 // GetEpisodesForSubtitleBackfill backs GET /get-episodes-for-subtitle-backfill.
 func (s *Service) GetEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int, provider string) ([]models.EpisodeSubtitleCandidate, error) {
 	return s.repo.FindEpisodesForSubtitleBackfill(ctx, after, seriesLimit, provider)
@@ -91,11 +100,11 @@ func (s *Service) GetEpisodesWithoutSubtitles(ctx context.Context) ([]models.Epi
 	return s.repo.FindEpisodesWithoutSubtitles(ctx)
 }
 
-// AddSubtitles backs POST /add-subtitles: saves the checked vidm player URL
-// (and the players-checked flag) onto the episode matching
-// tmdbID+season+episodeNumber.
-func (s *Service) AddSubtitles(ctx context.Context, tmdbID, season, episodeNumber, vidmPlayerURL string, playersChecked bool) error {
-	found, err := s.repo.UpdateSubtitlesByEpisode(ctx, tmdbID, season, episodeNumber, vidmPlayerURL, playersChecked)
+// AddSubtitles backs POST /add-subtitles: saves the players-checked flag onto
+// the episode matching tmdbID+season+episodeNumber. (The VIDM player URL the
+// scraper used to send isn't stored any more — nothing read it.)
+func (s *Service) AddSubtitles(ctx context.Context, tmdbID, season, episodeNumber string, playersChecked bool) error {
+	found, err := s.repo.UpdateSubtitlesByEpisode(ctx, tmdbID, season, episodeNumber, playersChecked)
 	if err != nil {
 		return err
 	}

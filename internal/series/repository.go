@@ -348,6 +348,41 @@ func (r *Repository) FindEpisodesWithoutSubtitles(ctx context.Context) ([]models
 	return scanEpisodeSubtitleCandidates(rows)
 }
 
+// FindRecentEpisodesForSubtitleRecheck backs GET
+// /get-recent-episodes-for-subtitle-recheck: every episode with an air_date
+// between since and until (inclusive, both "YYYY-MM-DD") of a series with a
+// tmdb_id, whether or not it's already been checked — grouped by series,
+// each series' episodes in order, one row per episode. Keyed on the episode's own air date, not
+// the series', so new seasons of long-running shows are included. Fresh
+// episodes often aren't on the subtitle sites yet the first time the scraper
+// looks, and once players_checked is true FindEpisodesWithoutSubtitles never
+// hands them out again — this is the scraper's only way back to them. Which
+// of these already have a subtitle lives in the scraper's own database, so
+// filtering those is left to it. air_date is TMDB's "YYYY-MM-DD" (see
+// generate.go), so plain text comparison orders it correctly.
+func (r *Repository) FindRecentEpisodesForSubtitleRecheck(ctx context.Context, since, until string) ([]models.EpisodeSubtitleCandidate, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT DISTINCT ON (s.tmdb_id, CAST(NULLIF(e.season, '') AS INTEGER), CAST(NULLIF(e.episode_number, '') AS INTEGER))
+		       s.tmdb_id, s.title, s.release_date, e.season, e.episode_number,
+		       f.original_title, f.original_language
+		FROM episodes e
+		JOIN series s ON s.id = e.series_id
+		LEFT JOIN title_facts f ON f.kind = 'tv' AND f.tmdb_id = s.tmdb_id
+		WHERE s.tmdb_id IS NOT NULL
+		  AND e.air_date >= $1 AND e.air_date <= $2
+		  AND length(e.air_date) >= 10
+		  AND NULLIF(e.season, '') IS NOT NULL AND NULLIF(e.episode_number, '') IS NOT NULL
+		ORDER BY s.tmdb_id,
+			CAST(NULLIF(e.season, '') AS INTEGER),
+			CAST(NULLIF(e.episode_number, '') AS INTEGER),
+			s.created_at
+		LIMIT 3000`, since, until)
+	if err != nil {
+		return nil, err
+	}
+	return scanEpisodeSubtitleCandidates(rows)
+}
+
 // FindEpisodesForSubtitleBackfill backs GET /get-episodes-for-subtitle-backfill:
 // every episode of the next seriesLimit series by tmdb_id (text order) after
 // the given one — "" for the first page; pass the last row's TmdbID next.
@@ -429,16 +464,16 @@ func (r *Repository) MarkEpisodesSubtitleChecked(ctx context.Context, tmdbID, pr
 }
 
 // UpdateSubtitlesByEpisode backs POST /add-subtitles: looks the episode up
-// by its series' tmdb_id plus season+episode_number and saves the checked
-// player fields onto it in one statement. The bool return reports whether a
+// by its series' tmdb_id plus season+episode_number and saves the
+// players-checked flag onto it in one statement. The bool return reports whether a
 // row actually matched, so the handler can tell "saved" from "no such
 // episode" apart.
-func (r *Repository) UpdateSubtitlesByEpisode(ctx context.Context, tmdbID, season, episodeNumber, vidmPlayerURL string, playersChecked bool) (bool, error) {
+func (r *Repository) UpdateSubtitlesByEpisode(ctx context.Context, tmdbID, season, episodeNumber string, playersChecked bool) (bool, error) {
 	tag, err := r.pool.Exec(ctx, `
-		UPDATE episodes e SET vidm_player = $4, players_checked = $5
+		UPDATE episodes e SET players_checked = $4
 		FROM series s
 		WHERE e.series_id = s.id AND s.tmdb_id = $1 AND e.season = $2 AND e.episode_number = $3`,
-		tmdbID, season, episodeNumber, vidmPlayerURL, playersChecked)
+		tmdbID, season, episodeNumber, playersChecked)
 	if err != nil {
 		return false, err
 	}
