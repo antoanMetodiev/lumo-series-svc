@@ -22,6 +22,7 @@ import (
 	"lumo-series-svc/internal/dbx"
 	"lumo-series-svc/internal/i18n"
 	"lumo-series-svc/internal/metrics"
+	"lumo-series-svc/internal/ratings"
 	"lumo-series-svc/internal/reqlog"
 	"lumo-series-svc/internal/series"
 	"lumo-series-svc/internal/tmdb"
@@ -55,6 +56,7 @@ func main() {
 	defer shutdownMetrics(context.Background())
 
 	tmdbClient := tmdb.New(cfg.TMDBBaseURL, cfg.TMDBAPIKey)
+	ratings.NewRefresher(pool, tmdbClient).Start(ctx)
 
 	actorsRepo := actors.NewRepository(pool)
 	seriesRepo := series.NewRepository(pool)
