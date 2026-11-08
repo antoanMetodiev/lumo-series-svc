@@ -15,16 +15,21 @@
 //
 // The same file lives in lumo-movies-svc (kind "movie") and lumo-series-svc
 // (kind "tv", which also translates "allEpisodes").
+//
+// Actors (castList entries and the single-actor endpoint) get their name,
+// biography and place of birth from actor_translations the same way.
 package i18n
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -91,8 +96,13 @@ func (t *Translator) Localize(ctx context.Context, lang string, v any) (any, err
 		return nil, err
 	}
 
-	var records []map[string]any
-	collect(doc, &records)
+	var records, actors []map[string]any
+	collect(doc, &records, &actors)
+	if len(actors) > 0 {
+		if err := t.localizeActors(ctx, lang, actors); err != nil {
+			return nil, err
+		}
+	}
 	if len(records) == 0 {
 		return doc, nil
 	}
@@ -163,21 +173,82 @@ func fullImageURL(path *string) *string {
 	return &full
 }
 
-// collect finds every object that looks like a movie / series record.
-func collect(node any, out *[]map[string]any) {
+// collect finds every object that looks like a movie / series record, and
+// every actor (a castList entry or a single actor: nameInRealLife + imdbId).
+func collect(node any, out, actors *[]map[string]any) {
 	switch value := node.(type) {
 	case map[string]any:
 		if _, hasTitle := value["title"].(string); hasTitle && tmdbID(value) != "" {
 			*out = append(*out, value)
 		}
+		if _, hasName := value["nameInRealLife"].(string); hasName {
+			if id, ok := value["imdbId"].(string); ok && id != "" {
+				*actors = append(*actors, value)
+			}
+		}
 		for _, child := range value {
-			collect(child, out)
+			collect(child, out, actors)
 		}
 	case []any:
 		for _, child := range value {
-			collect(child, out)
+			collect(child, out, actors)
 		}
 	}
+}
+
+// localizeActors swaps in each actor's translated name, biography and place
+// of birth from actor_translations (filled by tools/translations-backfill),
+// keeping the English name in "originalName". No table yet, or no row for an
+// actor, leaves the English text.
+func (t *Translator) localizeActors(ctx context.Context, lang string, actors []map[string]any) error {
+	ids := make([]string, 0, len(actors))
+	seen := map[string]bool{}
+	for _, actor := range actors {
+		if id := actor["imdbId"].(string); !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+
+	rows, err := t.pool.Query(ctx,
+		`SELECT imdb_id, name, biography, place_of_birth FROM actor_translations
+		 WHERE locale = $1 AND imdb_id = ANY($2)`, lang, ids)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42P01" { // undefined_table
+			return nil
+		}
+		return err
+	}
+	defer rows.Close()
+
+	type actorText struct{ name, biography, placeOfBirth *string }
+	texts := map[string]actorText{}
+	for rows.Next() {
+		var id string
+		var text actorText
+		if err := rows.Scan(&id, &text.name, &text.biography, &text.placeOfBirth); err != nil {
+			return err
+		}
+		texts[id] = text
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, actor := range actors {
+		text, ok := texts[actor["imdbId"].(string)]
+		if !ok {
+			continue
+		}
+		if text.name != nil {
+			actor["originalName"] = actor["nameInRealLife"]
+			actor["nameInRealLife"] = *text.name
+		}
+		replaceIfPresent(actor, "biography", text.biography)
+		replaceIfPresent(actor, "placeOfBirth", text.placeOfBirth)
+	}
+	return nil
 }
 
 func tmdbID(record map[string]any) string {
