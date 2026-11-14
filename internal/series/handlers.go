@@ -313,6 +313,7 @@ func (h *Handlers) getRecentEpisodesForSubtitleRecheck(w http.ResponseWriter, r 
 // lumo-series-subtitles-svc's backfill: ?after=<last tmdbId of the previous
 // page> (empty for the first), ?series = series per page, default 5,
 // clamped to 1..50, ?provider=<name> leaves out the episodes that provider
+// already checked, ?checkedBy=<a>,<b> keeps only episodes all of those
 // already checked. An empty array means the end.
 func (h *Handlers) getEpisodesForSubtitleBackfill(w http.ResponseWriter, r *http.Request) {
 	seriesLimit := min(max(queryInt(r, "series", 5), 1), 50)
@@ -321,12 +322,35 @@ func (h *Handlers) getEpisodesForSubtitleBackfill(w http.ResponseWriter, r *http
 		http.Error(w, "unknown provider", http.StatusBadRequest)
 		return
 	}
-	results, err := h.svc.GetEpisodesForSubtitleBackfill(r.Context(), r.URL.Query().Get("after"), seriesLimit, provider)
+	checkedBy, ok := checkedByParam(r)
+	if !ok {
+		http.Error(w, "unknown provider in checkedBy", http.StatusBadRequest)
+		return
+	}
+	results, err := h.svc.GetEpisodesForSubtitleBackfill(r.Context(), r.URL.Query().Get("after"), seriesLimit, provider, checkedBy)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, results)
+}
+
+// checkedByParam reads ?checkedBy=<provider>,<provider>: only titles every
+// one of those providers has already checked are returned. Unknown names
+// are rejected; empty means no filter.
+func checkedByParam(r *http.Request) ([]string, bool) {
+	out := []string{}
+	for _, p := range strings.Split(r.URL.Query().Get("checkedBy"), ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if !SubtitleProviders[p] {
+			return nil, false
+		}
+		out = append(out, p)
+	}
+	return out, true
 }
 
 type markSubtitleCheckedRequest struct {

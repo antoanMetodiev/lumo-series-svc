@@ -79,8 +79,8 @@ func (s *Service) GetRecentEpisodesForSubtitleRecheck(ctx context.Context, month
 }
 
 // GetEpisodesForSubtitleBackfill backs GET /get-episodes-for-subtitle-backfill.
-func (s *Service) GetEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int, provider string) ([]models.EpisodeSubtitleCandidate, error) {
-	return s.repo.FindEpisodesForSubtitleBackfill(ctx, after, seriesLimit, provider)
+func (s *Service) GetEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int, provider string, checkedBy []string) ([]models.EpisodeSubtitleCandidate, error) {
+	return s.repo.FindEpisodesForSubtitleBackfill(ctx, after, seriesLimit, provider, checkedBy)
 }
 
 // SubtitleProviders are the names POST /mark-subtitle-checked accepts.
@@ -88,6 +88,9 @@ var SubtitleProviders = map[string]bool{
 	"ZenoPlay":     true,
 	"FilmiZip":     true,
 	"VsichkiFilmi": true,
+	// cloud-subtitles-generators: native Bulgarian subtitles from
+	// OpenSubtitles/Subdl, for titles all of the above came back empty on.
+	"BgFallback": true,
 }
 
 // MarkEpisodesSubtitleChecked backs POST /mark-subtitle-checked.

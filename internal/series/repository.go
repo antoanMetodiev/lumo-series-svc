@@ -393,7 +393,12 @@ func (r *Repository) FindRecentEpisodesForSubtitleRecheck(ctx context.Context, s
 // row with empty Season/EpisodeNumber, so the cursor can move past it.
 // Which episodes already have a subtitle lives in the scraper's own
 // database, so filtering those is left to it.
-func (r *Repository) FindEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int, provider string) ([]models.EpisodeSubtitleCandidate, error) {
+// checkedBy (may be empty) keeps only episodes every one of those providers
+// has already checked.
+func (r *Repository) FindEpisodesForSubtitleBackfill(ctx context.Context, after string, seriesLimit int, provider string, checkedBy []string) ([]models.EpisodeSubtitleCandidate, error) {
+	if checkedBy == nil {
+		checkedBy = []string{}
+	}
 	rows, err := r.pool.Query(ctx, `
 		WITH next_series AS (
 			SELECT DISTINCT ON (tmdb_id) id, tmdb_id, title, release_date
@@ -408,10 +413,11 @@ func (r *Repository) FindEpisodesForSubtitleBackfill(ctx context.Context, after 
 		FROM next_series ns
 		LEFT JOIN episodes e ON e.series_id = ns.id
 			AND ($3 = '' OR NOT ($3 = ANY(e.subtitle_checked_by)))
+			AND e.subtitle_checked_by @> $4::text[]
 		LEFT JOIN title_facts f ON f.kind = 'tv' AND f.tmdb_id = ns.tmdb_id
 		ORDER BY ns.tmdb_id,
 			CAST(NULLIF(e.season, '') AS INTEGER) ASC,
-			CAST(NULLIF(e.episode_number, '') AS INTEGER) ASC`, after, seriesLimit, provider)
+			CAST(NULLIF(e.episode_number, '') AS INTEGER) ASC`, after, seriesLimit, provider, checkedBy)
 	if err != nil {
 		return nil, err
 	}
