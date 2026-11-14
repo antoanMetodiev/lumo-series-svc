@@ -96,6 +96,9 @@ var SubtitleProviders = map[string]bool{
 	// cloud-subtitles-generators: native Bulgarian subtitles from
 	// OpenSubtitles/Subdl, for titles all of the above came back empty on.
 	"BgFallback": true,
+	// cloud-series-subtitles-generators: Claude Haiku translation of English
+	// subtitles, for episodes none of the above had Bulgarian for.
+	"HaikuMT": true,
 }
 
 // MarkEpisodesSubtitleChecked backs POST /mark-subtitle-checked.
