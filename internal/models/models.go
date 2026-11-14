@@ -178,6 +178,20 @@ type EpisodeSubtitleCandidate struct {
 	OriginalLanguage *string `json:"originalLanguage"`
 }
 
+// NewestEpisodeCandidate is one row of GET /get-newest-episodes-for-subtitle-fallback
+// (cloud-series-subtitles-generators): an episode plus its air date, the
+// cursor of that newest-first list.
+type NewestEpisodeCandidate struct {
+	TmdbID           string  `json:"tmdbId"`
+	Title            string  `json:"title"`
+	Year             string  `json:"year"`
+	Season           int     `json:"season"`
+	EpisodeNumber    int     `json:"episodeNumber"`
+	AirDate          string  `json:"airDate"`
+	OriginalTitle    *string `json:"originalTitle"`
+	OriginalLanguage *string `json:"originalLanguage"`
+}
+
 // CinemaRecordResponse mirrors commonData.models.dtos.CinemaRecordResponse —
 // the slim shape used by every list/search/discover endpoint. No videoURL
 // (series don't have a single one — see Episode).

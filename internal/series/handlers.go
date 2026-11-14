@@ -85,6 +85,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /get50episodesWithoutSubtitles", h.getEpisodesWithoutSubtitles)
 	mux.HandleFunc("GET /get-episodes-for-subtitle-backfill", h.getEpisodesForSubtitleBackfill)
+	mux.HandleFunc("GET /get-newest-episodes-for-subtitle-fallback", h.getNewestEpisodesForSubtitleFallback)
 	mux.HandleFunc("GET /get-recent-episodes-for-subtitle-recheck", h.getRecentEpisodesForSubtitleRecheck)
 	mux.HandleFunc("POST /mark-subtitle-checked", h.markSubtitleChecked)
 	mux.HandleFunc("POST /add-subtitles", h.addSubtitles)
@@ -351,6 +352,36 @@ func checkedByParam(r *http.Request) ([]string, bool) {
 		out = append(out, p)
 	}
 	return out, true
+}
+
+// getNewestEpisodesForSubtitleFallback feeds cloud-series-subtitles-generators,
+// newest aired episodes first: ?provider=<name> (its own name),
+// ?checkedBy=<a>,<b> (only episodes all of those already checked),
+// ?recheckSince=YYYY-MM-DD (episodes aired since then come back even if
+// provider checked them), ?beforeDate=&beforeId=&beforeSeason=&beforeEpisode=
+// (the last row of the previous page), ?limit defaults to 100, clamped to
+// 1..500. An empty array means the end.
+func (h *Handlers) getNewestEpisodesForSubtitleFallback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := min(max(queryInt(r, "limit", 100), 1), 500)
+	provider := q.Get("provider")
+	if provider != "" && !SubtitleProviders[provider] {
+		http.Error(w, "unknown provider", http.StatusBadRequest)
+		return
+	}
+	checkedBy, ok := checkedByParam(r)
+	if !ok {
+		http.Error(w, "unknown provider in checkedBy", http.StatusBadRequest)
+		return
+	}
+	results, err := h.svc.GetNewestEpisodesForSubtitleFallback(r.Context(), provider, checkedBy,
+		q.Get("recheckSince"), q.Get("beforeDate"), q.Get("beforeId"),
+		queryInt(r, "beforeSeason", 0), queryInt(r, "beforeEpisode", 0), limit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, results)
 }
 
 type markSubtitleCheckedRequest struct {

@@ -83,6 +83,11 @@ func (s *Service) GetEpisodesForSubtitleBackfill(ctx context.Context, after stri
 	return s.repo.FindEpisodesForSubtitleBackfill(ctx, after, seriesLimit, provider, checkedBy)
 }
 
+// GetNewestEpisodesForSubtitleFallback backs GET /get-newest-episodes-for-subtitle-fallback.
+func (s *Service) GetNewestEpisodesForSubtitleFallback(ctx context.Context, provider string, checkedBy []string, recheckSince, beforeDate, beforeID string, beforeSeason, beforeEpisode, limit int) ([]models.NewestEpisodeCandidate, error) {
+	return s.repo.FindNewestEpisodesForSubtitleFallback(ctx, provider, checkedBy, recheckSince, beforeDate, beforeID, beforeSeason, beforeEpisode, limit)
+}
+
 // SubtitleProviders are the names POST /mark-subtitle-checked accepts.
 var SubtitleProviders = map[string]bool{
 	"ZenoPlay":     true,

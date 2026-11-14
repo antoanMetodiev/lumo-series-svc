@@ -424,6 +424,64 @@ func (r *Repository) FindEpisodesForSubtitleBackfill(ctx context.Context, after 
 	return scanEpisodeSubtitleCandidates(rows)
 }
 
+// FindNewestEpisodesForSubtitleFallback backs
+// GET /get-newest-episodes-for-subtitle-fallback (cloud-series-subtitles-generators):
+// one page of already-aired episodes, newest air_date first, that every
+// provider in checkedBy has already checked (the scrapers, which found
+// nothing) and that provider hasn't checked yet — except episodes aired on
+// or after recheckSince ("" = none), returned even when provider already
+// checked them, since Bulgarian subtitles for new episodes appear late.
+// Keyset-paginated on (air_date, tmdb_id, season, episode) descending: pass
+// the last row's values as before*, beforeID "" for the first page.
+// Episodes with a non-numeric season/episode number are left out.
+func (r *Repository) FindNewestEpisodesForSubtitleFallback(ctx context.Context, provider string, checkedBy []string, recheckSince, beforeDate, beforeID string, beforeSeason, beforeEpisode, limit int) ([]models.NewestEpisodeCandidate, error) {
+	if checkedBy == nil {
+		checkedBy = []string{}
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT t.tmdb_id, t.title, t.release_date, t.season, t.episode_number, t.air_date,
+		       f.original_title, f.original_language
+		FROM (
+			SELECT DISTINCT ON (s.tmdb_id, e.season::int, e.episode_number::int)
+			       s.tmdb_id, s.title, s.release_date,
+			       e.season::int AS season, e.episode_number::int AS episode_number,
+			       COALESCE(e.air_date, '') AS air_date
+			FROM episodes e
+			JOIN series s ON s.id = e.series_id
+			WHERE s.tmdb_id IS NOT NULL
+			  AND e.season ~ '^[0-9]+$' AND e.episode_number ~ '^[0-9]+$'
+			  AND COALESCE(e.air_date, '') <= to_char(CURRENT_DATE, 'YYYY-MM-DD')
+			  AND e.subtitle_checked_by @> $2::text[]
+			  AND ($1 = ''
+			       OR NOT ($1 = ANY(e.subtitle_checked_by))
+			       OR ($3 <> '' AND COALESCE(e.air_date, '') >= $3))
+			ORDER BY s.tmdb_id, e.season::int, e.episode_number::int, s.created_at
+		) t
+		LEFT JOIN title_facts f ON f.kind = 'tv' AND f.tmdb_id = t.tmdb_id
+		WHERE $5 = '' OR (t.air_date, t.tmdb_id, t.season, t.episode_number) < ($4, $5, $6::int, $7::int)
+		ORDER BY t.air_date DESC, t.tmdb_id DESC, t.season DESC, t.episode_number DESC
+		LIMIT $8`, provider, checkedBy, recheckSince, beforeDate, beforeID, beforeSeason, beforeEpisode, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []models.NewestEpisodeCandidate{}
+	for rows.Next() {
+		var c models.NewestEpisodeCandidate
+		var releaseDate *string
+		if err := rows.Scan(&c.TmdbID, &c.Title, &releaseDate, &c.Season, &c.EpisodeNumber, &c.AirDate,
+			&c.OriginalTitle, &c.OriginalLanguage); err != nil {
+			return nil, err
+		}
+		if releaseDate != nil && len(*releaseDate) >= 4 {
+			c.Year = (*releaseDate)[:4]
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // scanEpisodeSubtitleCandidates reads (tmdb_id, title, release_date, season,
 // episode_number, original_title, original_language) rows. Year is
 // release_date's first 4 characters, "" when it's missing.
