@@ -243,11 +243,12 @@ func (h *Handlers) discoverSeries(w http.ResponseWriter, r *http.Request) {
 	genre := optStr(r, "genre")
 	year := optStr(r, "year")
 	actorName := optStr(r, "actorName")
+	network := optStr(r, "network")
 	sort := optStr(r, "sort")
 	page := queryInt(r, "page", 0)
 	size := queryInt(r, "size", 30)
 
-	results, err := h.svc.GetDiscoverSeries(r.Context(), genre, year, actorName, sort, page, size)
+	results, err := h.svc.GetDiscoverSeries(r.Context(), genre, year, actorName, network, sort, page, size)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -259,8 +260,9 @@ func (h *Handlers) discoverSeriesCount(w http.ResponseWriter, r *http.Request) {
 	genre := optStr(r, "genre")
 	year := optStr(r, "year")
 	actorName := optStr(r, "actorName")
+	network := optStr(r, "network")
 
-	count, err := h.svc.GetDiscoverSeriesCount(r.Context(), genre, year, actorName)
+	count, err := h.svc.GetDiscoverSeriesCount(r.Context(), genre, year, actorName, network)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

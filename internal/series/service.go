@@ -145,12 +145,12 @@ func (s *Service) GetNextTwentySeriesByGenre(ctx context.Context, genre string, 
 	return s.repo.FindByGenreNextTwentySeries(ctx, genre, size, page*size)
 }
 
-func (s *Service) GetDiscoverSeries(ctx context.Context, genre, year, actorName, sort *string, page, size int) ([]models.CinemaRecordResponse, error) {
-	return s.repo.DiscoverSeries(ctx, genre, year, actorName, sort, size, page*size)
+func (s *Service) GetDiscoverSeries(ctx context.Context, genre, year, actorName, network, sort *string, page, size int) ([]models.CinemaRecordResponse, error) {
+	return s.repo.DiscoverSeries(ctx, genre, year, actorName, network, sort, size, page*size)
 }
 
-func (s *Service) GetDiscoverSeriesCount(ctx context.Context, genre, year, actorName *string) (int64, error) {
-	return s.repo.DiscoverSeriesCount(ctx, genre, year, actorName)
+func (s *Service) GetDiscoverSeriesCount(ctx context.Context, genre, year, actorName, network *string) (int64, error) {
+	return s.repo.DiscoverSeriesCount(ctx, genre, year, actorName, network)
 }
 
 func (s *Service) SearchSeriesMatchingResults(ctx context.Context, title string, limit, offset int) ([]models.CinemaRecordResponse, error) {

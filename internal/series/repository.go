@@ -91,7 +91,9 @@ func (r *Repository) FindByGenreNextTwentySeries(ctx context.Context, genre stri
 
 // DiscoverSeries mirrors SeriesRepository.discoverSeries — identical SQL,
 // including the tmdb_rating NULLIF+CAST sort trick (it's stored as text).
-func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName, sort *string, size, offset int) ([]models.CinemaRecordResponse, error) {
+// network (exact TMDB network name, e.g. "Netflix") keeps only series whose
+// title_facts.networks lists it.
+func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName, network, sort *string, size, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT s.id, s.tmdb_id, s.title, s.poster_img_url, s.release_date, s.tmdb_rating, s.genres, s.special_text
 		FROM series s
@@ -101,13 +103,17 @@ func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName,
 		  SELECT 1 FROM series_actors sa JOIN actors a ON a.id = sa.actor_id
 		  WHERE sa.series_id = s.id AND LOWER(a.name_in_real_life) LIKE LOWER('%' || $3 || '%')
 		))
+		AND ($7::text IS NULL OR EXISTS (
+		  SELECT 1 FROM title_facts f
+		  WHERE f.kind = 'tv' AND f.tmdb_id = s.tmdb_id AND f.networks ? $7
+		))
 		ORDER BY
 		  CASE WHEN $4 = 'top_rated' THEN CAST(NULLIF(s.tmdb_rating, '') AS DOUBLE PRECISION) END DESC NULLS LAST,
 		  CASE WHEN $4 = 'oldest' THEN s.release_date END ASC,
 		  CASE WHEN $4 = 'newest' OR $4 IS NULL THEN s.release_date END DESC,
 		  s.created_at DESC
 		LIMIT $5 OFFSET $6`,
-		genre, year, actorName, sort, size, offset)
+		genre, year, actorName, sort, size, offset, network)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +121,7 @@ func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName,
 	return pgx.CollectRows(rows, scanCinemaRecordResponse)
 }
 
-func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actorName *string) (int64, error) {
+func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actorName, network *string) (int64, error) {
 	var count int64
 	err := r.pool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM series s
@@ -124,7 +130,11 @@ func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actor
 		AND ($3::text IS NULL OR EXISTS (
 		  SELECT 1 FROM series_actors sa JOIN actors a ON a.id = sa.actor_id
 		  WHERE sa.series_id = s.id AND LOWER(a.name_in_real_life) LIKE LOWER('%' || $3 || '%')
-		))`, genre, year, actorName).Scan(&count)
+		))
+		AND ($4::text IS NULL OR EXISTS (
+		  SELECT 1 FROM title_facts f
+		  WHERE f.kind = 'tv' AND f.tmdb_id = s.tmdb_id AND f.networks ? $4
+		))`, genre, year, actorName, network).Scan(&count)
 	return count, err
 }
 
