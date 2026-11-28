@@ -695,3 +695,30 @@ func (r *Repository) DeleteByID(ctx context.Context, id uuid.UUID) error {
 
 	return tx.Commit(ctx)
 }
+
+// CountActorWorks returns every actor with an IMDb id and the number of
+// distinct series they're cast in. The same IMDb id can sit on several
+// actor rows (old duplicates), hence GROUP BY imdb_id and DISTINCT.
+func (r *Repository) CountActorWorks(ctx context.Context) ([]models.ActorWorkCount, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT a.imdb_id, count(DISTINCT ma.series_id)
+		FROM actors a
+		JOIN series_actors ma ON ma.actor_id = a.id
+		WHERE a.imdb_id IS NOT NULL AND a.imdb_id <> ''
+		GROUP BY a.imdb_id
+		ORDER BY a.imdb_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []models.ActorWorkCount{}
+	for rows.Next() {
+		var c models.ActorWorkCount
+		if err := rows.Scan(&c.ImdbID, &c.Works); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

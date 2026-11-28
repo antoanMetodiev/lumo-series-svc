@@ -246,3 +246,11 @@ type CheckForNewEpRequest struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 }
+
+// ActorWorkCount is one actor (by IMDb id) and how many series in this
+// database list them in the cast — GET /actor-work-counts, which the
+// gateway sums with the other service's counts for the actors sitemap.
+type ActorWorkCount struct {
+	ImdbID string `json:"imdbId"`
+	Works  int    `json:"works"`
+}

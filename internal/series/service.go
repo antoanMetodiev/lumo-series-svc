@@ -334,3 +334,8 @@ func (s *Service) GetReactionsForComments(ctx context.Context, commentIDs []uuid
 
 	return result, nil
 }
+
+// CountActorWorks backs GET /actor-work-counts.
+func (s *Service) CountActorWorks(ctx context.Context) ([]models.ActorWorkCount, error) {
+	return s.repo.CountActorWorks(ctx)
+}
