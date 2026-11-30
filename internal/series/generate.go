@@ -98,7 +98,7 @@ func (g *GenerateService) processOneSeries(ctx context.Context, seriesJSON map[s
 	if parsedDate.After(time.Now()) {
 		return
 	}
-	if parsedDate.Year() < 2000 {
+	if parsedDate.Year() < 1990 {
 		return
 	}
 	if seriesRating == "0.0" {

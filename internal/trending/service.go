@@ -36,7 +36,7 @@ func (s *Service) RemoveTrendingSeries(ctx context.Context) error {
 //
 // The validity checks are the movies ones with the TV field names
 // substituted (`name`/`first_air_date` instead of `title`/`release_date`) —
-// poster present, aired already, not before 2000, non-zero rating, and a
+// poster present, aired already, not before 1990, non-zero rating, and a
 // YouTube trailer actually resolvable, since without one the homepage hero
 // would have nothing to autoplay.
 func (s *Service) GenerateTrendingSeries(ctx context.Context) error {
@@ -87,7 +87,7 @@ func (s *Service) GenerateTrendingSeries(ctx context.Context) error {
 		if parsed.After(time.Now()) {
 			continue
 		}
-		if parsed.Year() < 2000 {
+		if parsed.Year() < 1990 {
 			continue
 		}
 		if seriesRating == "0.0" {
