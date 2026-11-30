@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"lumo-series-svc/internal/blocklist"
 	"lumo-series-svc/internal/models"
 )
 
@@ -88,6 +89,10 @@ func (r *Repository) FindBySeriesID(ctx context.Context, seriesID string) (*mode
 func (r *Repository) Save(ctx context.Context, t *models.TrendingSeries) error {
 	if t.ID == uuid.Nil {
 		t.ID = uuid.New()
+	}
+	// A series taken down on a copyright request stays out of the trending rows too.
+	if blocked, err := blocklist.IsBlocked(ctx, r.pool, t.SeriesID); err != nil || blocked {
+		return err
 	}
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO trending_series (id, title, poster_img_url, special_text, trailer_url,

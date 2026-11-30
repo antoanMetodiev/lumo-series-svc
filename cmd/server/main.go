@@ -18,6 +18,7 @@ import (
 
 	"lumo-series-svc/internal/actors"
 	"lumo-series-svc/internal/authmw"
+	"lumo-series-svc/internal/blocklist"
 	"lumo-series-svc/internal/config"
 	"lumo-series-svc/internal/dbx"
 	"lumo-series-svc/internal/i18n"
@@ -32,6 +33,8 @@ import (
 // protectedPaths mirrors SecurityConfig.PROTECTED_PATHS exactly.
 var protectedPaths = []string{
 	"/post-series-comment", "/update-series-comment", "/delete-series-comment", "/react-series-comment",
+	// The admin's DMCA takedowns (internal/series/takedown.go) — called by the site's server with the secret.
+	"/admin",
 }
 
 func main() {
@@ -47,6 +50,10 @@ func main() {
 	defer pool.Close()
 
 	dbx.StartKeepAlivePing(ctx, pool, log.Printf)
+
+	if err := blocklist.EnsureTable(ctx, pool); err != nil {
+		log.Printf("blocked_titles: could not create the table: %v", err)
+	}
 
 	shutdownMetrics, err := metrics.Start(ctx, cfg.GrafanaEnabled, cfg.GrafanaEndpoint, cfg.GrafanaAuth)
 	if err != nil {
@@ -71,6 +78,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	seriesHandlers.Register(mux)
+	series.NewTakedown(pool).Register(mux)
 	trendingHandlers.Register(mux)
 	mux.HandleFunc("GET /heartbeat", func(w http.ResponseWriter, r *http.Request) {
 		log.Println("==>>>>>>>>>>>>  Heartbeat request received...!")

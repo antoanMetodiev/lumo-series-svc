@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"lumo-series-svc/internal/blocklist"
 	"lumo-series-svc/internal/models"
 )
 
@@ -594,6 +595,17 @@ func (r *Repository) InsertSeries(ctx context.Context, s *models.Series, castAct
 
 	if s.ID == uuid.Nil {
 		s.ID = uuid.New()
+	}
+
+	// Taken down on a copyright request (internal/series/takedown.go): never again.
+	if s.TmdbID != nil {
+		blocked, err := blocklist.IsBlocked(ctx, tx, *s.TmdbID)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return blocklist.ErrBlocked
+		}
 	}
 
 	_, err = tx.Exec(ctx, `
