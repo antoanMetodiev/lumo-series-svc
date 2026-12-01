@@ -121,6 +121,7 @@ func (t *Takedown) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/restore-title", t.restoreTitle)
 	mux.HandleFunc("GET /admin/blocked-titles", t.blockedTitles)
 	mux.HandleFunc("GET /admin/actor-translation-stats", t.actorTranslationStats)
+	mux.HandleFunc("GET /admin/translation-stats", t.translationStats)
 }
 
 type takedownRequest struct {
