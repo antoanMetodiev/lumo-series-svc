@@ -124,6 +124,8 @@ type Series struct {
 	AllEpisodes    []Episode       `json:"allEpisodes"`
 	ImagesList     []SeriesImage   `json:"imagesList"`
 	SeriesComments []SeriesComment `json:"seriesComments"`
+	// HasBgAudio: some episodes have a Bulgarian dub (the details page's <title> says so).
+	HasBgAudio bool `json:"hasBgAudio"`
 }
 
 // TrendingSeries is the series counterpart of movies-svc's TrendingMovie —

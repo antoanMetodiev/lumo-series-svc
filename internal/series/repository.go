@@ -142,7 +142,8 @@ func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actor
 }
 
 const seriesColumnsSQL = `SELECT id, title, tmdb_id, poster_img_url, trailer_url, special_text,
-	search_tag, genres, description, release_date, tmdb_rating, background_img_url, created_at
+	search_tag, genres, description, release_date, tmdb_rating, background_img_url, created_at,
+	COALESCE(has_bg_audio, false)
 	FROM series`
 
 func scanSeries(row pgx.Row) (models.Series, error) {
@@ -150,6 +151,7 @@ func scanSeries(row pgx.Row) (models.Series, error) {
 	err := row.Scan(
 		&s.ID, &s.Title, &s.TmdbID, &s.PosterImgURL, &s.TrailerURL, &s.SpecialText,
 		&s.SearchTag, &s.Genres, &s.Description, &s.ReleaseDate, &s.TmdbRating, &s.BackgroundImgURL, &s.CreatedAt,
+		&s.HasBgAudio,
 	)
 	return s, err
 }
