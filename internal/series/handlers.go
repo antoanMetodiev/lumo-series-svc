@@ -90,6 +90,8 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /get-recent-episodes-for-subtitle-recheck", h.getRecentEpisodesForSubtitleRecheck)
 	mux.HandleFunc("POST /mark-subtitle-checked", h.markSubtitleChecked)
 	mux.HandleFunc("POST /add-subtitles", h.addSubtitles)
+	mux.HandleFunc("POST /set-bg-audio-series", h.setBgAudioSeries)
+	mux.HandleFunc("POST /ensure-series", h.ensureSeries)
 
 	mux.HandleFunc("POST /post-series-comment", h.postComment)
 	mux.HandleFunc("PUT /update-series-comment", h.updateSeriesComment)
@@ -249,7 +251,7 @@ func (h *Handlers) discoverSeries(w http.ResponseWriter, r *http.Request) {
 	page := queryInt(r, "page", 0)
 	size := queryInt(r, "size", 30)
 
-	results, err := h.svc.GetDiscoverSeries(r.Context(), genre, year, actorName, network, sort, page, size)
+	results, err := h.svc.GetDiscoverSeries(r.Context(), genre, year, actorName, network, sort, bgAudioFilter(r), page, size)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -263,7 +265,7 @@ func (h *Handlers) discoverSeriesCount(w http.ResponseWriter, r *http.Request) {
 	actorName := optStr(r, "actorName")
 	network := optStr(r, "network")
 
-	count, err := h.svc.GetDiscoverSeriesCount(r.Context(), genre, year, actorName, network)
+	count, err := h.svc.GetDiscoverSeriesCount(r.Context(), genre, year, actorName, network, bgAudioFilter(r))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

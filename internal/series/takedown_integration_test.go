@@ -29,6 +29,7 @@ DROP TABLE IF EXISTS series_comment_reactions, series_comments, episodes, series
 CREATE TABLE series (
 	id uuid PRIMARY KEY, title text NOT NULL, tmdb_id text, poster_img_url text, trailer_url text,
 	special_text text, search_tag text, genres text, description text, release_date text,
+	has_bg_audio boolean NOT NULL DEFAULT false,
 	tmdb_rating text, background_img_url text, created_at timestamptz
 );
 CREATE TABLE series_images (id uuid PRIMARY KEY, image_type text, image_url text, series_id uuid NOT NULL REFERENCES series(id));

@@ -29,7 +29,7 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 
 func scanCinemaRecordResponse(row pgx.CollectableRow) (models.CinemaRecordResponse, error) {
 	var c models.CinemaRecordResponse
-	err := row.Scan(&c.ID, &c.TmdbID, &c.Title, &c.PosterImgURL, &c.ReleaseDate, &c.TmdbRating, &c.Genres, &c.SpecialText)
+	err := row.Scan(&c.ID, &c.TmdbID, &c.Title, &c.PosterImgURL, &c.ReleaseDate, &c.TmdbRating, &c.Genres, &c.SpecialText, &c.HasBgAudio)
 	return c, err
 }
 
@@ -40,7 +40,7 @@ func scanCinemaRecordResponse(row pgx.CollectableRow) (models.CinemaRecordRespon
 // LIMIT/OFFSET here.
 func (r *Repository) GetThirtySeriesRawData(ctx context.Context, size, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text, COALESCE(has_bg_audio, false)
 		 FROM series ORDER BY created_at DESC LIMIT $1 OFFSET $2`, size, offset)
 	if err != nil {
 		return nil, err
@@ -60,7 +60,7 @@ func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (
 
 func (r *Repository) FindByTitleOrSearchTag(ctx context.Context, title string) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text, COALESCE(has_bg_audio, false)
 		 FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')
 		   OR tmdb_id IN (SELECT tmdb_id FROM title_translations WHERE kind = 'tv' AND LOWER(title) LIKE LOWER('%' || $1 || '%'))`,
 		title)
@@ -80,7 +80,7 @@ func (r *Repository) FindSeriesCountByGenre(ctx context.Context, genre string) (
 
 func (r *Repository) FindByGenreNextTwentySeries(ctx context.Context, genre string, size, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text, COALESCE(has_bg_audio, false)
 		 FROM series WHERE LOWER(genres) LIKE LOWER('%' || $1 || '%')
 		 ORDER BY created_at DESC LIMIT $2 OFFSET $3`, genre, size, offset)
 	if err != nil {
@@ -94,9 +94,9 @@ func (r *Repository) FindByGenreNextTwentySeries(ctx context.Context, genre stri
 // including the tmdb_rating NULLIF+CAST sort trick (it's stored as text).
 // network (exact TMDB network name, e.g. "Netflix") keeps only series whose
 // title_facts.networks lists it.
-func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName, network, sort *string, size, offset int) ([]models.CinemaRecordResponse, error) {
+func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName, network, sort *string, bgAudio bool, size, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT s.id, s.tmdb_id, s.title, s.poster_img_url, s.release_date, s.tmdb_rating, s.genres, s.special_text
+		SELECT s.id, s.tmdb_id, s.title, s.poster_img_url, s.release_date, s.tmdb_rating, s.genres, s.special_text, COALESCE(s.has_bg_audio, false)
 		FROM series s
 		WHERE ($1::text IS NULL OR LOWER(s.genres) LIKE LOWER('%' || $1 || '%'))
 		AND ($2::text IS NULL OR s.release_date LIKE $2 || '%')
@@ -108,13 +108,14 @@ func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName,
 		  SELECT 1 FROM title_facts f
 		  WHERE f.kind = 'tv' AND f.tmdb_id = s.tmdb_id AND f.networks ? $7
 		))
+		AND (NOT $8 OR s.has_bg_audio)
 		ORDER BY
 		  CASE WHEN $4 = 'top_rated' THEN CAST(NULLIF(s.tmdb_rating, '') AS DOUBLE PRECISION) END DESC NULLS LAST,
 		  CASE WHEN $4 = 'oldest' THEN s.release_date END ASC,
 		  CASE WHEN $4 = 'newest' OR $4 IS NULL THEN s.release_date END DESC,
 		  s.created_at DESC
 		LIMIT $5 OFFSET $6`,
-		genre, year, actorName, sort, size, offset, network)
+		genre, year, actorName, sort, size, offset, network, bgAudio)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +123,7 @@ func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName,
 	return pgx.CollectRows(rows, scanCinemaRecordResponse)
 }
 
-func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actorName, network *string) (int64, error) {
+func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actorName, network *string, bgAudio bool) (int64, error) {
 	var count int64
 	err := r.pool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM series s
@@ -135,7 +136,8 @@ func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actor
 		AND ($4::text IS NULL OR EXISTS (
 		  SELECT 1 FROM title_facts f
 		  WHERE f.kind = 'tv' AND f.tmdb_id = s.tmdb_id AND f.networks ? $4
-		))`, genre, year, actorName, network).Scan(&count)
+		))
+		AND (NOT $5 OR s.has_bg_audio)`, genre, year, actorName, network, bgAudio).Scan(&count)
 	return count, err
 }
 
@@ -246,7 +248,7 @@ func (r *Repository) GetActorLatestSeries(ctx context.Context, imdbID string) ([
 // calls, which would skip or duplicate rows across pages.
 func (r *Repository) SearchSeriesMatchingResults(ctx context.Context, searchTitle string, limit, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text
+		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text, COALESCE(has_bg_audio, false)
 		 FROM series WHERE title ILIKE '%' || $1 || '%' ORDER BY title ASC LIMIT $2 OFFSET $3`, searchTitle, limit, offset)
 	if err != nil {
 		return nil, err
@@ -733,4 +735,20 @@ func (r *Repository) CountActorWorks(ctx context.Context) ([]models.ActorWorkCou
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// SetBgAudioSeries backs POST /set-bg-audio-series: has_bg_audio becomes
+// true for exactly these TMDB ids (series with at least one episode that
+// has a Bulgarian dub) and false for every other series. Returns how many
+// series are flagged now.
+func (r *Repository) SetBgAudioSeries(ctx context.Context, tmdbIDs []string) (int64, error) {
+	if _, err := r.pool.Exec(ctx, `
+		UPDATE series
+		SET has_bg_audio = COALESCE(tmdb_id = ANY($1::text[]), false)
+		WHERE has_bg_audio IS DISTINCT FROM COALESCE(tmdb_id = ANY($1::text[]), false)`, tmdbIDs); err != nil {
+		return 0, err
+	}
+	var count int64
+	err := r.pool.QueryRow(ctx, "SELECT count(*) FROM series WHERE has_bg_audio").Scan(&count)
+	return count, err
 }

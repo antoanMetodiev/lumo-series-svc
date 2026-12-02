@@ -205,6 +205,9 @@ type CinemaRecordResponse struct {
 	// Genres and SpecialText (the tagline) are shown on the website's list cards.
 	Genres      *string `json:"genres"`
 	SpecialText *string `json:"specialText"`
+	// HasBgAudio drives the "БГ аудио" badge — some episodes have a
+	// Bulgarian dub (lumo-series-subtitles-svc sets it, see SetBgAudioSeries).
+	HasBgAudio bool `json:"hasBgAudio"`
 }
 
 // ActorLatestSeries mirrors commonData.models.dtos.ActorLatestSeries — note
