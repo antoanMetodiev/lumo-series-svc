@@ -1,7 +1,7 @@
-// Package i18n swaps in TMDB translations (Bulgarian, Greek, Spanish) for
+// Package i18n swaps in TMDB translations (Bulgarian) for
 // titles, descriptions, taglines — and the language's own poster, backdrop,
 // logo and trailer where TMDB has one — in any JSON response, when the request
-// asks for one with ?lang=bg|el|es (the gateway forwards the visitor's
+// asks for one with ?lang=bg (the gateway forwards the visitor's
 // language). The records keep English in their own columns; translations
 // live in title_translations (+ episode_translations for series), filled by
 // tools/translations-backfill and by the generators for new titles.
@@ -46,7 +46,7 @@ func New(pool *pgxpool.Pool, kind string) *Translator {
 // IsLocale reports whether lang is a language translations exist for.
 // English is the records' own language, so it isn't one.
 func IsLocale(lang string) bool {
-	return lang == "bg" || lang == "el" || lang == "es"
+	return lang == "bg"
 }
 
 // WriteJSON encodes v like a plain JSON response, translated into the

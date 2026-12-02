@@ -19,7 +19,7 @@ import (
 type ActorTranslationStats struct {
 	Actors   int                 `json:"actors"` // distinct IMDb ids in actors
 	Locales  []ActorLocaleStats  `json:"locales"`
-	AllNonBg ActorLocaleProgress `json:"allNonBg"` // has every locale except bg
+	Complete ActorLocaleProgress `json:"complete"` // has every locale in actorLocales
 	Checked  time.Time           `json:"checked"`
 }
 
@@ -36,8 +36,8 @@ type ActorLocaleStats struct {
 	ActorLocaleProgress
 }
 
-// nonBgLocales are the locales the "all except bg" count requires.
-var nonBgLocales = []string{"el", "es"}
+// actorLocales are the locales the "translated" count requires.
+var actorLocales = []string{"bg"}
 
 func (t *Takedown) ActorTranslationStats(ctx context.Context) (ActorTranslationStats, error) {
 	stats := ActorTranslationStats{Checked: time.Now().UTC(), Locales: []ActorLocaleStats{}}
@@ -71,7 +71,7 @@ func (t *Takedown) ActorTranslationStats(ctx context.Context) (ActorTranslationS
 		return stats, err
 	}
 
-	// An actor counts once every non-bg locale has a name; "when" is the
+	// An actor counts once every locale in actorLocales has a name; "when" is the
 	// latest of those rows (the moment it became complete).
 	err = t.pool.QueryRow(ctx, `
 		WITH complete AS (
@@ -84,7 +84,7 @@ func (t *Takedown) ActorTranslationStats(ctx context.Context) (ActorTranslationS
 		SELECT count(*),
 		       count(*) FILTER (WHERE at > now() - interval '24 hours'),
 		       count(*) FILTER (WHERE at > now() - interval '7 days')
-		FROM complete`, nonBgLocales).Scan(&stats.AllNonBg.Done, &stats.AllNonBg.Last24h, &stats.AllNonBg.Last7d)
+		FROM complete`, actorLocales).Scan(&stats.Complete.Done, &stats.Complete.Last24h, &stats.Complete.Last7d)
 	return stats, err
 }
 
