@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"lumo-series-svc/internal/actors"
+	"lumo-series-svc/internal/errtrack"
 	"lumo-series-svc/internal/models"
 	"lumo-series-svc/internal/tmdb"
 )
@@ -501,6 +502,7 @@ func (g *GenerateService) CheckForNewEpisodes(ctx context.Context, req models.Ch
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("checkForNewEpisodes: searchForSeries(%q) panic: %v", req.Title, rec)
+				errtrack.ReportPanic("checkForNewEpisodes", rec)
 			}
 		}()
 		g.SearchForSeries(bgCtx, req.Title)

@@ -21,6 +21,7 @@ import (
 	"lumo-series-svc/internal/blocklist"
 	"lumo-series-svc/internal/config"
 	"lumo-series-svc/internal/dbx"
+	"lumo-series-svc/internal/errtrack"
 	"lumo-series-svc/internal/i18n"
 	"lumo-series-svc/internal/metrics"
 	"lumo-series-svc/internal/ratings"
@@ -39,6 +40,7 @@ var protectedPaths = []string{
 
 func main() {
 	cfg := config.Load()
+	defer errtrack.Init("lumo-series-svc")()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -121,7 +123,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      handler,
+		Handler:      errtrack.Middleware(handler),
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  120 * time.Second,

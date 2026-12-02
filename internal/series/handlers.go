@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"lumo-series-svc/internal/authmw"
+	"lumo-series-svc/internal/errtrack"
 	"lumo-series-svc/internal/i18n"
 	"lumo-series-svc/internal/models"
 )
@@ -236,6 +237,7 @@ func (h *Handlers) searchSeries(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("searchSeries(%q) panic: %v", title, rec)
+				errtrack.ReportPanic("searchSeries", rec)
 			}
 		}()
 		h.gen.SearchForSeries(ctx, title)
