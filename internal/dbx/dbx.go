@@ -1,8 +1,14 @@
-// Package dbx wires up the Postgres connection pool. Pool sizing mirrors the
-// Java service's HikariCP settings (application.properties): max 5, min idle
-// 1, 30s idle timeout — this DB tier's connection-slot budget is shared
-// across every lumo-* service, so an idle Go instance shouldn't camp on 5
-// open connections either.
+// Package dbx wires up the Postgres connection pool. Max 5 conns: this DB
+// tier's connection-slot budget is shared across every lumo-* service.
+//
+// MaxConnIdleTime is 5 minutes, not HikariCP's 30s (lumo-user-svc got
+// the same fix in 2026-08; here 2026-12-03): with 30s, every page view after a quiet
+// spell opened fresh connections for its parallel queries, and Aiven's
+// free tier sometimes stalls the TCP+TLS+startup handshake past the 10s
+// ConnectTimeout — Sentry showed bursts of "failed to connect ... timeout:
+// context deadline exceeded" 500s on movie/series/actor pages. Warm
+// connections avoid the handshake; MinConns 2 keeps two ready (refilled in
+// the background, off the request path).
 package dbx
 
 import (
@@ -72,8 +78,8 @@ func Dial(ctx context.Context, rawURL, username, password string) (*pgxpool.Pool
 	}
 
 	poolCfg.MaxConns = 5
-	poolCfg.MinConns = 1
-	poolCfg.MaxConnIdleTime = 30 * time.Second
+	poolCfg.MinConns = 2
+	poolCfg.MaxConnIdleTime = 5 * time.Minute
 	poolCfg.ConnConfig.ConnectTimeout = 10 * time.Second
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
