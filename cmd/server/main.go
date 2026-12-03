@@ -19,6 +19,7 @@ import (
 	"lumo-series-svc/internal/actors"
 	"lumo-series-svc/internal/authmw"
 	"lumo-series-svc/internal/blocklist"
+	"lumo-series-svc/internal/cachepurge"
 	"lumo-series-svc/internal/config"
 	"lumo-series-svc/internal/dbx"
 	"lumo-series-svc/internal/errtrack"
@@ -56,6 +57,9 @@ func main() {
 	if err := blocklist.EnsureTable(ctx, pool); err != nil {
 		log.Printf("blocked_titles: could not create the table: %v", err)
 	}
+
+	// Catalog changes -> purge the site's edge cache (internal/cachepurge).
+	cachepurge.Start(ctx, pool, os.Getenv("CACHE_PURGE_URL"), cfg.InternalSecret, os.Getenv("CACHE_PURGE_DISABLED") == "true")
 
 	shutdownMetrics, err := metrics.Start(ctx, cfg.GrafanaEnabled, cfg.GrafanaEndpoint, cfg.GrafanaAuth)
 	if err != nil {
