@@ -21,6 +21,7 @@ import (
 	"lumo-series-svc/internal/blocklist"
 	"lumo-series-svc/internal/cachepurge"
 	"lumo-series-svc/internal/config"
+	"lumo-series-svc/internal/dbindex"
 	"lumo-series-svc/internal/dbx"
 	"lumo-series-svc/internal/errtrack"
 	"lumo-series-svc/internal/i18n"
@@ -60,6 +61,9 @@ func main() {
 
 	// Catalog changes -> purge the site's edge cache (internal/cachepurge).
 	cachepurge.Start(ctx, pool, os.Getenv("CACHE_PURGE_URL"), cfg.InternalSecret, os.Getenv("CACHE_PURGE_DISABLED") == "true")
+
+	// The indexes the catalog queries need (internal/dbindex), in the background.
+	dbindex.Start(ctx, pool, dbindex.Series)
 
 	shutdownMetrics, err := metrics.Start(ctx, cfg.GrafanaEnabled, cfg.GrafanaEndpoint, cfg.GrafanaAuth)
 	if err != nil {

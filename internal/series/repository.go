@@ -49,11 +49,32 @@ func (r *Repository) GetThirtySeriesRawData(ctx context.Context, size, offset in
 	return pgx.CollectRows(rows, scanCinemaRecordResponse)
 }
 
+// seriesTitleMatchSQL is the suggestions' title condition ($1 = the search
+// text): the English title or a translated one (Bulgarian) contains it,
+// case-insensitively. Suggestions used to look at the English title only, so
+// typing "Тялото" suggested nothing. A UNION, so each half can use its
+// trigram index (idx_series_title_trgm, title_translations_title_trgm — see
+// internal/dbindex); the old "… OR tmdb_id IN (subquery)" was a full scan.
+const seriesTitleMatchSQL = `id IN (
+	SELECT id FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%')
+	UNION
+	SELECT s.id FROM series s JOIN title_translations t ON t.kind = 'tv' AND t.tmdb_id = s.tmdb_id
+	WHERE t.title ILIKE '%' || $1 || '%')`
+
+// seriesSearchMatchSQL is the full search's condition: seriesTitleMatchSQL or
+// the search_tag. Same rows as the old OR form (dbindex search test).
+const seriesSearchMatchSQL = `id IN (
+	SELECT id FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%')
+	UNION
+	SELECT id FROM series WHERE LOWER(search_tag) LIKE LOWER('%' || $1 || '%')
+	UNION
+	SELECT s.id FROM series s JOIN title_translations t ON t.kind = 'tv' AND t.tmdb_id = s.tmdb_id
+	WHERE t.title ILIKE '%' || $1 || '%')`
+
 func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (int64, error) {
 	var count int64
 	err := r.pool.QueryRow(ctx,
-		`SELECT count(*) FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')
-		   OR tmdb_id IN (SELECT tmdb_id FROM title_translations WHERE kind = 'tv' AND LOWER(title) LIKE LOWER('%' || $1 || '%'))`,
+		`SELECT count(*) FROM series WHERE `+seriesSearchMatchSQL,
 		title).Scan(&count)
 	return count, err
 }
@@ -61,8 +82,7 @@ func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (
 func (r *Repository) FindByTitleOrSearchTag(ctx context.Context, title string) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text, COALESCE(has_bg_audio, false)
-		 FROM series WHERE LOWER(title) LIKE LOWER('%' || $1 || '%') OR LOWER(search_tag) LIKE LOWER('%' || $1 || '%')
-		   OR tmdb_id IN (SELECT tmdb_id FROM title_translations WHERE kind = 'tv' AND LOWER(title) LIKE LOWER('%' || $1 || '%'))`,
+		 FROM series WHERE `+seriesSearchMatchSQL,
 		title)
 	if err != nil {
 		return nil, err
@@ -102,7 +122,7 @@ func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName,
 		AND ($2::text IS NULL OR s.release_date LIKE $2 || '%')
 		AND ($3::text IS NULL OR EXISTS (
 		  SELECT 1 FROM series_actors sa JOIN actors a ON a.id = sa.actor_id
-		  WHERE sa.series_id = s.id AND LOWER(a.name_in_real_life) LIKE LOWER('%' || $3 || '%')
+		  WHERE sa.series_id = s.id AND a.name_in_real_life ILIKE '%' || $3 || '%'
 		))
 		AND ($7::text IS NULL OR EXISTS (
 		  SELECT 1 FROM title_facts f
@@ -131,7 +151,7 @@ func (r *Repository) DiscoverSeriesCount(ctx context.Context, genre, year, actor
 		AND ($2::text IS NULL OR s.release_date LIKE $2 || '%')
 		AND ($3::text IS NULL OR EXISTS (
 		  SELECT 1 FROM series_actors sa JOIN actors a ON a.id = sa.actor_id
-		  WHERE sa.series_id = s.id AND LOWER(a.name_in_real_life) LIKE LOWER('%' || $3 || '%')
+		  WHERE sa.series_id = s.id AND a.name_in_real_life ILIKE '%' || $3 || '%'
 		))
 		AND ($4::text IS NULL OR EXISTS (
 		  SELECT 1 FROM title_facts f
@@ -251,7 +271,7 @@ func (r *Repository) GetActorLatestSeries(ctx context.Context, imdbID string) ([
 func (r *Repository) SearchSeriesMatchingResults(ctx context.Context, searchTitle string, limit, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text, COALESCE(has_bg_audio, false)
-		 FROM series WHERE title ILIKE '%' || $1 || '%' ORDER BY title ASC LIMIT $2 OFFSET $3`, searchTitle, limit, offset)
+		 FROM series WHERE `+seriesTitleMatchSQL+` ORDER BY title ASC LIMIT $2 OFFSET $3`, searchTitle, limit, offset)
 	if err != nil {
 		return nil, err
 	}

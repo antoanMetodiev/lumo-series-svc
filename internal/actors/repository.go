@@ -128,10 +128,11 @@ func (r *Repository) Save(ctx context.Context, a *models.Actor) error {
 }
 
 // SuggestActors mirrors ActorRepository.suggestActors — identical SQL to
-// movies-svc's version.
+// movies-svc's version. ILIKE so the trigram index actors_name_trgm serves
+// it (internal/dbindex); same matches.
 func (r *Repository) SuggestActors(ctx context.Context, query string, limit int) ([]models.Actor, error) {
 	rows, err := r.pool.Query(ctx, `SELECT `+actorColumns+` FROM actors
-		WHERE LOWER(name_in_real_life) LIKE LOWER('%' || $1 || '%')
+		WHERE name_in_real_life ILIKE '%' || $1 || '%'
 		ORDER BY
 		  CASE WHEN LOWER(name_in_real_life) LIKE LOWER($1 || '%') THEN 0 ELSE 1 END,
 		  CASE WHEN popularity ~ '^[0-9]+(\.[0-9]+)?$' THEN CAST(popularity AS DOUBLE PRECISION) ELSE 0 END DESC,
