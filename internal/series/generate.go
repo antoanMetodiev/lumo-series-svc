@@ -22,6 +22,10 @@ type GenerateService struct {
 	tmdb       *tmdb.Client
 	repo       *Repository
 	actorsRepo *actors.Repository
+
+	// Test seams for AddSeriesByActor (byactor.go); nil in production.
+	existsByTmdbID func(ctx context.Context, tmdbID string) bool
+	addByID        func(ctx context.Context, tmdbID string)
 }
 
 func NewGenerateService(tmdbClient *tmdb.Client, repo *Repository, actorsRepo *actors.Repository) *GenerateService {

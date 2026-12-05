@@ -93,6 +93,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /add-subtitles", h.addSubtitles)
 	mux.HandleFunc("POST /set-bg-audio-series", h.setBgAudioSeries)
 	mux.HandleFunc("POST /ensure-series", h.ensureSeries)
+	mux.HandleFunc("POST /add-series-by-actor/{imdb_id}", h.addSeriesByActor)
 
 	mux.HandleFunc("POST /post-series-comment", h.postComment)
 	mux.HandleFunc("PUT /update-series-comment", h.updateSeriesComment)
