@@ -25,6 +25,7 @@ import (
 	"lumo-series-svc/internal/dbx"
 	"lumo-series-svc/internal/errtrack"
 	"lumo-series-svc/internal/i18n"
+	"lumo-series-svc/internal/indexnow"
 	"lumo-series-svc/internal/metrics"
 	"lumo-series-svc/internal/ratings"
 	"lumo-series-svc/internal/reqlog"
@@ -61,6 +62,9 @@ func main() {
 
 	// Catalog changes -> purge the site's edge cache (internal/cachepurge).
 	cachepurge.Start(ctx, pool, os.Getenv("CACHE_PURGE_URL"), cfg.InternalSecret, os.Getenv("CACHE_PURGE_DISABLED") == "true")
+
+	// New titles -> IndexNow (Bing, Yandex, …) within ~10 min; Oracle only.
+	indexnow.Start(ctx, pool, indexnow.Series)
 
 	// The indexes the catalog queries need (internal/dbindex), in the background.
 	dbindex.Start(ctx, pool, dbindex.Series)
