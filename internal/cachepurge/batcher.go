@@ -76,8 +76,8 @@ func (b *Batcher) Flush(ctx context.Context) error {
 	return nil
 }
 
-// Collapse returns tags sorted, folding per-title tags into their "-all"
-// tag when there are more than MaxTags.
+// Collapse returns tags sorted, folding per-title / per-actor tags into
+// their "-all" tag when there are more than MaxTags.
 func Collapse(tags []string) []string {
 	set := map[string]struct{}{}
 	for _, tag := range tags {
@@ -91,6 +91,8 @@ func Collapse(tags []string) []string {
 				folded["movies-all"] = struct{}{}
 			case strings.HasPrefix(tag, "s:"):
 				folded["series-all"] = struct{}{}
+			case strings.HasPrefix(tag, "a:"):
+				folded["actors-all"] = struct{}{}
 			default:
 				folded[tag] = struct{}{}
 			}

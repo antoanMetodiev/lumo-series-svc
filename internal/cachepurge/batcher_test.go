@@ -89,9 +89,9 @@ func TestOverflowCollapsesToAllTags(t *testing.T) {
 	for i := 0; i < 150; i++ {
 		tags = append(tags, fmt.Sprintf("m:%d", i))
 	}
-	tags = append(tags, "s:9", "movies", "actors")
+	tags = append(tags, "s:9", "a:nm1", "movies", "actors")
 	got := Collapse(tags)
-	want := []string{"actors", "movies", "movies-all", "series-all"}
+	want := []string{"actors", "actors-all", "movies", "movies-all", "series-all"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Collapse = %v, want %v", got, want)
 	}

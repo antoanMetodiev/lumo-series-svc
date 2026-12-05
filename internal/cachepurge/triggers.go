@@ -29,14 +29,22 @@ const Channel = "cache_purge"
 // Version names the trigger SQL below. Install skips the work (and the table
 // locks DROP/CREATE TRIGGER take) when the database already has this one;
 // bump it whenever the SQL changes.
-const Version = "2026-12-03.1"
+const Version = "2026-12-05.1"
 
 // Tags, as my-app's cacheTags() hands them out:
 //
 //	m:<tmdb> / s:<tmdb>   one movie's / series' details and facts
 //	movies / series       listings, search, trending, counts, titles
 //	movies-all / ...      everything of that kind (sent on overflow)
-//	actors                actor pages, filmographies, suggestions
+//	a:<imdb>              one actor's page and filmography
+//	actors                actor suggestions, sitemap actor ids
+//	actors-all            every actor read (sent on overflow)
+//
+// Since 2026-12-05 the lists are purged only when a row is added or
+// removed, or a column a list card shows changes (cardColumns): a scraper
+// saving subtitles or players used to wipe every cached listing ~every
+// 3 minutes. Likewise actors: one actor's row, translation or credits purge
+// that actor (a:<imdb>), no longer every actor page at once.
 const functionSQL = `
 CREATE OR REPLACE FUNCTION cache_purge_notify() RETURNS trigger
 LANGUAGE plpgsql AS $fn$
@@ -46,7 +54,18 @@ DECLARE
 	tmdb   text;
 	kind   text;
 	list   text;
+	imdb   text;
+	-- whether an UPDATE touched what list cards / actor suggestions show
+	card_changed boolean := true;
+	name_changed boolean := true;
 BEGIN
+	IF TG_OP = 'UPDATE' THEN
+		card_changed := EXISTS (
+			SELECT 1 FROM unnest(ARRAY[` + cardColumns + `]) AS c(col)
+			WHERE to_jsonb(NEW)->c.col IS DISTINCT FROM to_jsonb(OLD)->c.col);
+		name_changed := (to_jsonb(NEW)->'name_in_real_life') IS DISTINCT FROM (to_jsonb(OLD)->'name_in_real_life')
+			OR (to_jsonb(NEW)->'imdb_id') IS DISTINCT FROM (to_jsonb(OLD)->'imdb_id');
+	END IF;
 	-- NEW for INSERT, OLD for DELETE, both for UPDATE (a changed tmdb_id
 	-- purges the old id too). Rows are read as jsonb so one function fits
 	-- every table without naming columns a table doesn't have.
@@ -56,18 +75,26 @@ BEGIN
 	] LOOP
 		CONTINUE WHEN j IS NULL;
 		tmdb := NULL;
+		imdb := NULL;
 		kind := TG_ARGV[0];
 		list := CASE kind WHEN 'm' THEN 'movies' ELSE 'series' END;
 		CASE TG_TABLE_NAME
 		WHEN 'movies', 'series' THEN
 			tmdb := j->>'tmdb_id';
-			tags := tags || list;
+			IF card_changed THEN tags := tags || list; END IF;
 		WHEN 'movies_images', 'movies_actors' THEN
 			SELECT m.tmdb_id INTO tmdb FROM movies m WHERE m.id = (j->>'movie_id')::uuid;
-			IF TG_TABLE_NAME = 'movies_actors' THEN tags := tags || 'actors'::text; END IF;
+			IF TG_TABLE_NAME = 'movies_actors' THEN
+				-- the actor's filmography changed
+				SELECT a.imdb_id INTO imdb FROM actors a WHERE a.id = (j->>'actor_id')::uuid;
+				IF imdb ~ '^nm[0-9]{1,12}$' THEN tags := tags || ('a:' || imdb); END IF;
+			END IF;
 		WHEN 'series_images', 'series_actors', 'episodes' THEN
 			SELECT s.tmdb_id INTO tmdb FROM series s WHERE s.id = (j->>'series_id')::uuid;
-			IF TG_TABLE_NAME = 'series_actors' THEN tags := tags || 'actors'::text; END IF;
+			IF TG_TABLE_NAME = 'series_actors' THEN
+				SELECT a.imdb_id INTO imdb FROM actors a WHERE a.id = (j->>'actor_id')::uuid;
+				IF imdb ~ '^nm[0-9]{1,12}$' THEN tags := tags || ('a:' || imdb); END IF;
+			END IF;
 		WHEN 'episode_translations' THEN
 			tmdb := j->>'series_tmdb_id';
 		WHEN 'title_translations', 'title_facts' THEN
@@ -76,7 +103,11 @@ BEGIN
 			tmdb := j->>'tmdb_id';
 			IF TG_TABLE_NAME = 'title_translations' THEN tags := tags || list; END IF;
 		WHEN 'actors', 'actor_translations' THEN
-			tags := tags || 'actors'::text;
+			imdb := j->>'imdb_id';
+			IF imdb ~ '^nm[0-9]{1,12}$' THEN tags := tags || ('a:' || imdb); END IF;
+			-- suggestions search actors by name: a new, removed or renamed actor
+			-- (a translated name only refreshes with the suggestions' TTL)
+			IF TG_TABLE_NAME = 'actors' AND name_changed THEN tags := tags || 'actors'::text; END IF;
 		ELSE
 			-- trending_movies / trending_series and anything else: the lists
 			tags := tags || list;
@@ -93,6 +124,11 @@ BEGIN
 END
 $fn$;
 `
+
+// cardColumns are the movies / series columns the list cards (discover,
+// search, trending) show: a change to any other column (subtitles, players,
+// trailer, description…) purges the title's own page only.
+const cardColumns = `'title', 'poster_img_url', 'release_date', 'video_url', 'tmdb_id', 'tmdb_rating', 'genres', 'special_text', 'has_bg_audio'`
 
 // table is one table to watch: the kind its rows belong to ('m' / 's'),
 // and the bookkeeping columns whose changes the site never shows (an UPDATE

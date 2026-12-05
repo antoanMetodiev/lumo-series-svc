@@ -34,6 +34,7 @@ DROP FUNCTION IF EXISTS cache_purge_version();
 CREATE TABLE actors (id uuid PRIMARY KEY, version bigint NOT NULL DEFAULT 0, name_in_real_life text NOT NULL, imdb_id text);
 CREATE TABLE actor_translations (imdb_id text, locale text, name text, updated_at timestamptz DEFAULT now(), PRIMARY KEY (imdb_id, locale));
 CREATE TABLE movies (id uuid PRIMARY KEY, version bigint NOT NULL DEFAULT 0, title text NOT NULL, tmdb_id text,
+	poster_img_url text, subtitle_text_url text, description text,
 	has_bg_audio boolean NOT NULL DEFAULT false, players_checked boolean NOT NULL DEFAULT false,
 	subtitle_checked_by text[] NOT NULL DEFAULT '{}');
 CREATE TABLE movies_images (id uuid PRIMARY KEY, version bigint NOT NULL DEFAULT 0, image_url text, movie_id uuid NOT NULL REFERENCES movies(id) ON DELETE CASCADE);
@@ -228,7 +229,7 @@ func TestEpisodeCheckDeleteAndReAdd(t *testing.T) {
 	exec(t, pool, `INSERT INTO series_actors (series_id, actor_id) VALUES ($1, $2)`, seriesID, actorID)
 	l := listen(t, pool)
 	exec(t, pool, `DELETE FROM series WHERE id = $1`, seriesID)
-	expect(t, l, "actors", "s:70523", "series")
+	expect(t, l, "s:70523", "series") // the cast row names an actor not in actors: no a: tag
 	exec(t, pool, `INSERT INTO series (id, title, tmdb_id) VALUES (gen_random_uuid(), 'Dark', '70523')`)
 	expect(t, l, "s:70523", "series")
 }
@@ -239,12 +240,41 @@ func TestImagesCastAndActors(t *testing.T) {
 	l := listen(t, pool)
 	exec(t, pool, `INSERT INTO movies_images (id, image_url, movie_id) VALUES (gen_random_uuid(), 'x.jpg', $1)`, movieID)
 	expect(t, l, "m:438631")
-	exec(t, pool, `INSERT INTO movies_actors (movie_id, actor_id) VALUES ($1, $2)`, movieID, actorID)
-	expect(t, l, "actors", "m:438631")
 	exec(t, pool, `INSERT INTO actors (id, name_in_real_life, imdb_id) VALUES ($1, 'Zendaya', 'nm3918035')`, actorID)
-	expect(t, l, "actors")
+	expect(t, l, "a:nm3918035", "actors") // new actor: their page + the suggestions
+	exec(t, pool, `INSERT INTO movies_actors (movie_id, actor_id) VALUES ($1, $2)`, movieID, actorID)
+	expect(t, l, "a:nm3918035", "m:438631")
 	exec(t, pool, `INSERT INTO actor_translations (imdb_id, locale, name) VALUES ('nm3918035', 'bg', 'Зендая')`)
-	expect(t, l, "actors")
+	expect(t, l, "a:nm3918035")
+	exec(t, pool, `UPDATE actors SET version = version + 1, imdb_id = imdb_id WHERE id = $1`, actorID)
+	expect(t, l) // bookkeeping only
+}
+
+func TestActorEditsPurgeOnlyThatActor(t *testing.T) {
+	pool := testPool(t)
+	exec(t, pool, `INSERT INTO actors (id, name_in_real_life, imdb_id) VALUES ($1, 'Zendaya', 'nm3918035')`, actorID)
+	exec(t, pool, `ALTER TABLE actors ADD COLUMN biography text`)
+	l := listen(t, pool)
+	exec(t, pool, `UPDATE actors SET biography = 'Born in Oakland' WHERE id = $1`, actorID)
+	expect(t, l, "a:nm3918035") // not the suggestions: the name is the same
+	exec(t, pool, `UPDATE actors SET name_in_real_life = 'Zendaya Coleman' WHERE id = $1`, actorID)
+	expect(t, l, "a:nm3918035", "actors")
+	exec(t, pool, `INSERT INTO actors (id, name_in_real_life, imdb_id) VALUES (gen_random_uuid(), 'No Id', '')`)
+	expect(t, l, "actors") // no IMDb id: no page of its own
+}
+
+func TestSubtitlesAndOtherNonCardColumnsPurgeOnlyTheTitle(t *testing.T) {
+	pool := testPool(t)
+	exec(t, pool, `INSERT INTO movies (id, title, tmdb_id) VALUES ($1, 'Dune', '438631')`, movieID)
+	l := listen(t, pool)
+	exec(t, pool, `UPDATE movies SET subtitle_text_url = 'https://subs/1.vtt' WHERE id = $1`, movieID)
+	expect(t, l, "m:438631")
+	exec(t, pool, `UPDATE movies SET description = 'Spice' WHERE id = $1`, movieID)
+	expect(t, l, "m:438631")
+	exec(t, pool, `UPDATE movies SET poster_img_url = '/p.jpg' WHERE id = $1`, movieID)
+	expect(t, l, "m:438631", "movies") // on the card
+	exec(t, pool, `DELETE FROM movies WHERE id = $1`, movieID)
+	expect(t, l, "m:438631", "movies")
 }
 
 func TestTrendingRefreshPurgesTheLists(t *testing.T) {
