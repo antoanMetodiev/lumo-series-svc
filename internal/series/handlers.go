@@ -83,7 +83,6 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /suggest-series-actors", h.suggestSeriesActors)
 	mux.HandleFunc("GET /get-actor", h.getActor)
 	mux.HandleFunc("GET /actor/latest-series/{imdb_id}", h.actorLatestSeries)
-	mux.HandleFunc("GET /actor-work-counts", h.actorWorkCounts)
 
 	mux.HandleFunc("GET /get50episodesWithoutSubtitles", h.getEpisodesWithoutSubtitles)
 	mux.HandleFunc("GET /get-episodes-for-subtitle-backfill", h.getEpisodesForSubtitleBackfill)
@@ -578,13 +577,3 @@ func (h *Handlers) getActor(w http.ResponseWriter, r *http.Request) {
 	h.tr.WriteJSON(w, r, actor)
 }
 
-// actorWorkCounts: every actor with an IMDb id and how many titles here
-// list them — for the frontend's actors sitemap (via the gateway).
-func (h *Handlers) actorWorkCounts(w http.ResponseWriter, r *http.Request) {
-	counts, err := h.svc.CountActorWorks(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, counts)
-}
