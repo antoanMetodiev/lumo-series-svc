@@ -37,9 +37,10 @@ const Model = "bge-m3"
 // Dims is bge-m3's vector size (the column type).
 const Dims = 1024
 
-// indexBatchSize: titles per embed call while indexing. Both services share
-// the embed container (2 CPUs, ~1.3 s per description), so batches stay small.
-const indexBatchSize = 4
+// indexBatchSize: titles per embed call while indexing. One at a time: the
+// embed container has 2 CPUs (~1.3 s per description) and a visitor's search
+// must not wait behind a long batch (8 at a time made searches take 15 s).
+const indexBatchSize = 1
 
 // MaxQueryLen caps what a visitor can send (runes).
 const MaxQueryLen = 200
@@ -321,7 +322,7 @@ func (s *Service) Start(ctx context.Context) {
 				time.Sleep(5 * time.Minute)
 			default:
 				done += n
-				time.Sleep(2 * time.Second)
+				time.Sleep(time.Second)
 			}
 		}
 	}()
