@@ -85,6 +85,8 @@ func main() {
 	actorsRepo := actors.NewRepository(pool)
 	seriesRepo := series.NewRepository(pool)
 	generateSvc := series.NewGenerateService(tmdbClient, seriesRepo, actorsRepo)
+	// New episodes as they air, without the button (internal/series/newepisodes.go; Oracle only).
+	series.NewNewEpisodes(seriesRepo, generateSvc, pool).Start(ctx)
 	// Search by description (internal/semantic; EMBED_URL = the embed container, Oracle only).
 	semanticSvc := semantic.New(semantic.Config{TitleTable: "series", Kind: "series"}, pool, os.Getenv("EMBED_URL"))
 	semanticSvc.Start(ctx)
