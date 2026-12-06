@@ -3,6 +3,7 @@ package series
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"lumo-series-svc/internal/errtrack"
 	"lumo-series-svc/internal/i18n"
 	"lumo-series-svc/internal/models"
+	"lumo-series-svc/internal/semantic"
 )
 
 // Handlers mirrors SeriesController + SeriesCommentsController +
@@ -247,6 +249,8 @@ func (h *Handlers) searchSeries(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) discoverSeries(w http.ResponseWriter, r *http.Request) {
 	genre := optStr(r, "genre")
+	// Search by description (internal/semantic): ?about=…
+	about := semantic.CleanQuery(r.URL.Query().Get("about"))
 	year := optStr(r, "year")
 	actorName := optStr(r, "actorName")
 	network := optStr(r, "network")
@@ -254,7 +258,11 @@ func (h *Handlers) discoverSeries(w http.ResponseWriter, r *http.Request) {
 	page := queryInt(r, "page", 0)
 	size := queryInt(r, "size", 30)
 
-	results, err := h.svc.GetDiscoverSeries(r.Context(), genre, year, actorName, network, sort, bgAudioFilter(r), page, size)
+	results, err := h.svc.GetDiscoverSeries(r.Context(), genre, year, actorName, network, sort, bgAudioFilter(r), page, size, about)
+	if errors.Is(err, semantic.ErrUnavailable) {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -276,11 +284,17 @@ func (h *Handlers) getSeriesYears(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handlers) discoverSeriesCount(w http.ResponseWriter, r *http.Request) {
 	genre := optStr(r, "genre")
+	// Search by description (internal/semantic): ?about=…
+	about := semantic.CleanQuery(r.URL.Query().Get("about"))
 	year := optStr(r, "year")
 	actorName := optStr(r, "actorName")
 	network := optStr(r, "network")
 
-	count, err := h.svc.GetDiscoverSeriesCount(r.Context(), genre, year, actorName, network, bgAudioFilter(r))
+	count, err := h.svc.GetDiscoverSeriesCount(r.Context(), genre, year, actorName, network, bgAudioFilter(r), about)
+	if errors.Is(err, semantic.ErrUnavailable) {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

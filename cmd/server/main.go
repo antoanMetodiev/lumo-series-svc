@@ -29,6 +29,7 @@ import (
 	"lumo-series-svc/internal/metrics"
 	"lumo-series-svc/internal/ratings"
 	"lumo-series-svc/internal/reqlog"
+	"lumo-series-svc/internal/semantic"
 	"lumo-series-svc/internal/series"
 	"lumo-series-svc/internal/tmdb"
 	"lumo-series-svc/internal/trending"
@@ -84,7 +85,10 @@ func main() {
 	actorsRepo := actors.NewRepository(pool)
 	seriesRepo := series.NewRepository(pool)
 	generateSvc := series.NewGenerateService(tmdbClient, seriesRepo, actorsRepo)
-	seriesSvc := series.NewService(seriesRepo, generateSvc)
+	// Search by description (internal/semantic; EMBED_URL = the embed container, Oracle only).
+	semanticSvc := semantic.New(semantic.Config{TitleTable: "series", Kind: "series"}, pool, os.Getenv("EMBED_URL"))
+	semanticSvc.Start(ctx)
+	seriesSvc := series.NewService(seriesRepo, generateSvc).WithSemantic(semanticSvc)
 	translator := i18n.New(pool, "tv")
 	seriesHandlers := series.NewHandlers(seriesSvc, generateSvc).WithTranslator(translator)
 

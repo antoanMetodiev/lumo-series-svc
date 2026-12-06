@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"lumo-series-svc/internal/models"
+	"lumo-series-svc/internal/semantic"
 )
 
 var (
@@ -21,7 +22,31 @@ var (
 type Service struct {
 	repo *Repository
 	gen  *GenerateService
+	sem  *semantic.Service // search by description; nil = off
 }
+
+// WithSemantic turns on the "about" filter (internal/semantic).
+func (s *Service) WithSemantic(sem *semantic.Service) *Service {
+	s.sem = sem
+	return s
+}
+
+// aboutCandidates: SemanticLimit closest titles to a description, best first;
+// nil when there's no description (no filter).
+func (s *Service) aboutCandidates(ctx context.Context, about string) ([]string, error) {
+	if about == "" {
+		return nil, nil
+	}
+	ids, err := s.sem.Search(ctx, about, SemanticLimit)
+	if ids == nil && err == nil {
+		ids = []string{}
+	}
+	return ids, err
+}
+
+// SemanticLimit: how many of the closest titles a description search keeps
+// (then genre/year/... filter those, in that order).
+const SemanticLimit = 300
 
 func NewService(repo *Repository, gen *GenerateService) *Service {
 	return &Service{repo: repo, gen: gen}
@@ -145,8 +170,12 @@ func (s *Service) GetNextTwentySeriesByGenre(ctx context.Context, genre string, 
 	return s.repo.FindByGenreNextTwentySeries(ctx, genre, size, page*size)
 }
 
-func (s *Service) GetDiscoverSeries(ctx context.Context, genre, year, actorName, network, sort *string, bgAudio bool, page, size int) ([]models.CinemaRecordResponse, error) {
-	return s.repo.DiscoverSeries(ctx, genre, year, actorName, network, sort, bgAudio, size, page*size)
+func (s *Service) GetDiscoverSeries(ctx context.Context, genre, year, actorName, network, sort *string, bgAudio bool, page, size int, about string) ([]models.CinemaRecordResponse, error) {
+	ids, err := s.aboutCandidates(ctx, about)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.DiscoverSeries(ctx, genre, year, actorName, network, sort, bgAudio, size, page*size, ids)
 }
 
 // GetSeriesYears backs GET /get-series-years.
@@ -154,8 +183,12 @@ func (s *Service) GetSeriesYears(ctx context.Context) ([]string, error) {
 	return s.repo.SeriesYears(ctx)
 }
 
-func (s *Service) GetDiscoverSeriesCount(ctx context.Context, genre, year, actorName, network *string, bgAudio bool) (int64, error) {
-	return s.repo.DiscoverSeriesCount(ctx, genre, year, actorName, network, bgAudio)
+func (s *Service) GetDiscoverSeriesCount(ctx context.Context, genre, year, actorName, network *string, bgAudio bool, about string) (int64, error) {
+	ids, err := s.aboutCandidates(ctx, about)
+	if err != nil {
+		return 0, err
+	}
+	return s.repo.DiscoverSeriesCount(ctx, genre, year, actorName, network, bgAudio, ids)
 }
 
 func (s *Service) SearchSeriesMatchingResults(ctx context.Context, title string, limit, offset int) ([]models.CinemaRecordResponse, error) {
