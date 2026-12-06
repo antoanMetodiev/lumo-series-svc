@@ -115,7 +115,7 @@ func TestGetTrailerFromAPI_NonOKStatusReturnsEmpty(t *testing.T) {
 	}
 }
 
-// --- extractImages (series-svc's own threshold: 8, not movies-svc's 4) ---
+// --- extractImages (one backdrop is enough since 2026-12-06; was 8 images) ---
 
 func TestExtractImages_EnoughImages_OK(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +129,7 @@ func TestExtractImages_EnoughImages_OK(t *testing.T) {
 	g := newTestGenerateService(srv.URL)
 	images, ok := g.extractImages("1399")
 	if !ok {
-		t.Fatal("extractImages() ok = false, want true (8 images meets the >=8 threshold)")
+		t.Fatal("extractImages() ok = false, want true")
 	}
 	if len(images) != 8 {
 		t.Errorf("extractImages() len = %d, want 8", len(images))
@@ -138,17 +138,32 @@ func TestExtractImages_EnoughImages_OK(t *testing.T) {
 
 func TestExtractImages_TooFewImages_NotOK(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"backdrops": [{"file_path":"/b1.jpg"}], "posters": []}`))
+		w.Write([]byte(`{"backdrops": [], "posters": [{"file_path":"/p1.jpg"},{"file_path":"/p2.jpg"}]}`))
 	}))
 	defer srv.Close()
 
 	g := newTestGenerateService(srv.URL)
 	images, ok := g.extractImages("1399")
 	if ok {
-		t.Fatal("extractImages() ok = true, want false (only 1 image, below the 8-image threshold)")
+		t.Fatal("extractImages() ok = true, want false (no backdrop)")
 	}
 	if images != nil {
 		t.Errorf("extractImages() images = %v, want nil", images)
+	}
+}
+
+// The Purple Network (230720) had 4 backdrops + 3 posters and was refused
+// under the old 8-image rule; one backdrop alone is enough now.
+func TestExtractImages_OneBackdropIsEnough(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"backdrops": [{"file_path":"/b1.jpg"}], "posters": []}`))
+	}))
+	defer srv.Close()
+
+	g := newTestGenerateService(srv.URL)
+	images, ok := g.extractImages("230720")
+	if !ok || len(images) != 1 {
+		t.Fatalf("extractImages() = %d images, ok=%v; want 1, true", len(images), ok)
 	}
 }
 

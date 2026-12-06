@@ -175,9 +175,14 @@ func (g *GenerateService) getTrailerFromAPI(seriesID string) string {
 }
 
 // extractImages mirrors SeriesService.extractImagesAsync. ok=false means
-// "found images but fewer than 8" (skip this series); ok=true with a
-// non-200/error response means "couldn't check, don't skip" — same
-// asymmetry as the Java code.
+// "TMDB has no backdrop for it" (skip this series). Until 2026-12-06 the
+// rule was 8 images (backdrops + posters), which turned away small series
+// such as The Purple Network (230720: 4 backdrops + 3 posters); the owner
+// asked for one backdrop. ok=true with a non-200/error response means
+// "couldn't check, don't skip" — same asymmetry as the Java code.
+// minBackdrops: a series needs at least this many TMDB backdrops to be added.
+const minBackdrops = 1
+
 func (g *GenerateService) extractImages(seriesID string) ([]models.SeriesImage, bool) {
 	body, status, err := g.tmdb.Get(g.tmdb.URL("/3/tv/"+seriesID+"/images", ""))
 	if err != nil || status != 200 || body == nil {
@@ -188,7 +193,7 @@ func (g *GenerateService) extractImages(seriesID string) ([]models.SeriesImage, 
 	posters := g.extractDetailsImages(tmdb.Arr(body, "posters"), models.ImageTypePoster, 8)
 	all := append(backdrops, posters...)
 
-	if len(all) < 8 {
+	if len(backdrops) < minBackdrops {
 		return nil, false
 	}
 	return all, true
