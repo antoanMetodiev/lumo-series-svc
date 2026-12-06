@@ -80,6 +80,7 @@ func (h *Handlers) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /search-series", h.searchSeries)
 	mux.HandleFunc("GET /discover-series", h.discoverSeries)
 	mux.HandleFunc("GET /discover-series-count", h.discoverSeriesCount)
+	mux.HandleFunc("GET /get-series-years", h.getSeriesYears)
 	mux.HandleFunc("GET /suggest-series-actors", h.suggestSeriesActors)
 	mux.HandleFunc("GET /get-actor", h.getActor)
 	mux.HandleFunc("GET /actor/latest-series/{imdb_id}", h.actorLatestSeries)
@@ -259,6 +260,18 @@ func (h *Handlers) discoverSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.tr.WriteJSON(w, r, results)
+}
+
+func (h *Handlers) getSeriesYears(w http.ResponseWriter, r *http.Request) {
+	years, err := h.svc.GetSeriesYears(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if years == nil {
+		years = []string{}
+	}
+	writeJSON(w, years)
 }
 
 func (h *Handlers) discoverSeriesCount(w http.ResponseWriter, r *http.Request) {
@@ -576,4 +589,3 @@ func (h *Handlers) getActor(w http.ResponseWriter, r *http.Request) {
 	}
 	h.tr.WriteJSON(w, r, actor)
 }
-

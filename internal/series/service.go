@@ -149,6 +149,11 @@ func (s *Service) GetDiscoverSeries(ctx context.Context, genre, year, actorName,
 	return s.repo.DiscoverSeries(ctx, genre, year, actorName, network, sort, bgAudio, size, page*size)
 }
 
+// GetSeriesYears backs GET /get-series-years.
+func (s *Service) GetSeriesYears(ctx context.Context) ([]string, error) {
+	return s.repo.SeriesYears(ctx)
+}
+
 func (s *Service) GetDiscoverSeriesCount(ctx context.Context, genre, year, actorName, network *string, bgAudio bool) (int64, error) {
 	return s.repo.DiscoverSeriesCount(ctx, genre, year, actorName, network, bgAudio)
 }
@@ -334,4 +339,3 @@ func (s *Service) GetReactionsForComments(ctx context.Context, commentIDs []uuid
 
 	return result, nil
 }
-

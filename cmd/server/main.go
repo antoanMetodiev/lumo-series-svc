@@ -68,6 +68,8 @@ func main() {
 
 	// The indexes the catalog queries need (internal/dbindex), in the background.
 	dbindex.Start(ctx, pool, dbindex.Series)
+	// Actors without a profile picture: removed at start (internal/actors/purge.go).
+	actors.StartPurge(ctx, pool)
 
 	shutdownMetrics, err := metrics.Start(ctx, cfg.GrafanaEnabled, cfg.GrafanaEndpoint, cfg.GrafanaAuth)
 	if err != nil {

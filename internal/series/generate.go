@@ -404,7 +404,14 @@ func strOrNil(s string) *string {
 // already added (post-increment compares the pre-increment value), so this
 // reproduces that exact off-by-one rather than a clean 25.
 func (g *GenerateService) addAllCast(ctx context.Context, allCast []models.Actor, series *models.Series) {
-	for i, actor := range allCast {
+	for _, actor := range allCast {
+		if len(series.CastList) >= 26 {
+			break
+		}
+		// No profile picture → not in the catalog (see models.Actor.HasImage).
+		if !actor.HasImage() {
+			continue
+		}
 		resolved := actor
 
 		var existing *models.Actor
@@ -421,10 +428,6 @@ func (g *GenerateService) addAllCast(ctx context.Context, allCast []models.Actor
 		}
 
 		series.CastList = append(series.CastList, resolved)
-
-		if i == 25 {
-			break
-		}
 	}
 }
 

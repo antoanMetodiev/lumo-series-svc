@@ -6,6 +6,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,6 +47,14 @@ type Actor struct {
 	Gender            *string   `json:"gender"`
 	Popularity        *string   `json:"popularity"`
 	NameInRealLife    string    `json:"nameInRealLife"`
+}
+
+// HasImage: the actor has a profile picture. The owner doesn't want actors
+// without one in the catalog at all (2026-12-06): they are never saved or
+// linked, and movies-svc / series-svc delete leftovers at start
+// (internal/actors PurgeWithoutImage).
+func (a *Actor) HasImage() bool {
+	return a != nil && a.ImageURL != nil && strings.TrimSpace(*a.ImageURL) != ""
 }
 
 // Episode mirrors feather.models.Episode. `series` (back reference) is omitted.
@@ -251,4 +260,3 @@ type CheckForNewEpRequest struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 }
-
