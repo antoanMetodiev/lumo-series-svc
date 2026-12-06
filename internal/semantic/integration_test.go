@@ -2,14 +2,18 @@ package semantic
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// SEMANTIC_TEST_DATABASE_URL=postgres://postgres:pw@localhost:15433/postgres?sslmode=disable go test ./internal/semantic
-func TestIndexBatchAndLoad(t *testing.T) {
+// Needs Postgres with pgvector:
+//
+//	docker run -d --rm --name sem-pg -e POSTGRES_PASSWORD=pw -p 15433:5432 pgvector/pgvector:pg16
+//	SEMANTIC_TEST_DATABASE_URL=postgres://postgres:pw@localhost:15433/postgres?sslmode=disable go test ./internal/semantic
+func TestIndexAndSearchWithPgvector(t *testing.T) {
 	dsn := os.Getenv("SEMANTIC_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("SEMANTIC_TEST_DATABASE_URL not set")
@@ -20,9 +24,9 @@ func TestIndexBatchAndLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	exec := func(sql string, args ...any) {
+	exec := func(sql string) {
 		t.Helper()
-		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+		if _, err := pool.Exec(ctx, sql); err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
@@ -39,9 +43,16 @@ func TestIndexBatchAndLoad(t *testing.T) {
 	if err := s.EnsureTable(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.EnsureTable(ctx); err != nil {
+		t.Fatalf("EnsureTable twice: %v", err)
+	}
+	var hnsw bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'title_embeddings_hnsw' AND indexdef LIKE '%hnsw%vector_cosine_ops%')`).Scan(&hnsw); err != nil || !hnsw {
+		t.Fatalf("HNSW index missing (%v)", err)
+	}
+
 	// No title_translations table yet: still works.
-	n, err := s.IndexBatch(ctx, 2)
-	if err != nil || n != 2 {
+	if n, err := s.IndexBatch(ctx, 2); err != nil || n != 2 {
 		t.Fatalf("IndexBatch = %d, %v; want 2", n, err)
 	}
 	// With translations: the Bulgarian text is part of what gets embedded.
@@ -53,25 +64,39 @@ func TestIndexBatchAndLoad(t *testing.T) {
 	if n, _ := s.IndexBatch(ctx, 10); n != 0 {
 		t.Fatalf("third batch = %d, want 0 (all done)", n)
 	}
-	got, err := s.Search(ctx, "обир", 3)
-	if err != nil || len(got) != 3 {
-		t.Fatalf("Search = %v, %v", got, err)
+
+	got, err := s.Search(ctx, "космос", 3)
+	if err != nil || len(got) != 3 || got[0] != "00000000-0000-0000-0000-00000000000b" {
+		t.Fatalf("Search(космос) = %v, %v; want the space movie first", got, err)
 	}
+	got, _ = s.Search(ctx, "обир", 3)
 	if got[2] != "00000000-0000-0000-0000-00000000000b" {
 		t.Fatalf("Search(обир) = %v, want the space movie last", got)
 	}
+	if got, _ := s.Search(ctx, "обир", 1); len(got) != 1 {
+		t.Fatalf("k=1 returned %d", len(got))
+	}
 
-	// A fresh service loads the stored vectors; deleted titles' rows go away.
+	// More titles than HNSW's default ef_search (40): k = 300 still gets them all.
+	for i := 0; i < 60; i++ {
+		exec(fmt.Sprintf(`INSERT INTO sem_titles VALUES ('10000000-0000-0000-0000-%012d', NULL, 'T%d', 'Drama', 'heist number %d', now())`, i, i, i))
+	}
+	for {
+		n, err := s.IndexBatch(ctx, 25)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	if got, _ := s.Search(ctx, "обир", 300); len(got) != 63 {
+		t.Fatalf("k=300 over 63 titles returned %d (ef_search not raised?)", len(got))
+	}
+
+	// Rows of deleted titles go away.
 	exec(`DELETE FROM sem_titles WHERE id = '00000000-0000-0000-0000-00000000000b'`)
-	s2 := NewWith(cfg, pool, emb)
-	if err := s2.Load(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if s2.index.Len() != 2 {
-		t.Fatalf("loaded %d vectors, want 2", s2.index.Len())
-	}
-	var rows int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM title_embeddings`).Scan(&rows); err != nil || rows != 2 {
-		t.Fatalf("title_embeddings rows = %d, want 2 (orphan removed)", rows)
+	if n, err := s.Cleanup(ctx); err != nil || n != 1 {
+		t.Fatalf("Cleanup = %d, %v; want 1", n, err)
 	}
 }

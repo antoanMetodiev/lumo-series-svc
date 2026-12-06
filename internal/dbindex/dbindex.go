@@ -69,6 +69,9 @@ var common = []Step{
 	// search, and nothing searches translated actor names: both had 0 scans.
 	{Table: "title_translations", DropIndex: "title_translations_title_lower_idx"},
 	{Table: "actor_translations", DropIndex: "actor_translations_name_lower_idx"},
+	// Search by description (internal/semantic, 2026-12-06): nearest titles by
+	// cosine distance. internal/semantic creates it with the table too.
+	{Table: "title_embeddings", Index: "title_embeddings_hnsw", Def: "USING hnsw (embedding vector_cosine_ops)"},
 }
 
 // Movies is lumo-movies-svc's plan.

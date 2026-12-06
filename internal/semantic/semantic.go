@@ -1,12 +1,15 @@
 // Package semantic is "search by description" on /movies and /series
 // (2026-12-06): every title gets an embedding of its title, genres and
 // description (EN + BG) from the embed container on the Oracle VM (Ollama,
-// multilingual bge-m3, no API and no quota), stored in title_embeddings and
-// kept in memory; a query is embedded the same way and the titles are ranked
-// by cosine similarity, in Go (a few thousand vectors: milliseconds).
+// multilingual bge-m3, no API and no quota), stored with pgvector in
+// title_embeddings. A query is embedded the same way; Postgres returns the
+// nearest titles through an HNSW index (cosine distance), so it stays fast
+// however big the catalog gets.
 //
-// No pgvector: the embeddings are a plain real[] column, so the Aiven
-// replicas (logical replication, pgsync) need no extension.
+// pgvector: the Oracle Postgres image is postgres:18 + pgvector
+// (tools/oracle/postgres/Dockerfile); the Aiven copies have the extension
+// turned on (tools/oracle/postgres/aiven-enable-vector.sh), else pgsync could
+// not mirror the table and the replication would stop.
 //
 // Same file in lumo-movies-svc and lumo-series-svc; only Config differs.
 package semantic
@@ -18,9 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"net/http"
-	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,9 @@ import (
 
 // Model is the Ollama model; a row made with another model is redone.
 const Model = "bge-m3"
+
+// Dims is bge-m3's vector size (the column type).
+const Dims = 1024
 
 // MaxQueryLen caps what a visitor can send (runes).
 const MaxQueryLen = 200
@@ -82,89 +87,26 @@ func (o *Ollama) Embed(ctx context.Context, texts []string) ([][]float32, error)
 	return out.Embeddings, nil
 }
 
-// Index is the in-memory copy of title_embeddings.
-type Index struct {
-	mu   sync.RWMutex
-	pos  map[string]int
-	ids  []string
-	vecs [][]float32 // normalized
-}
-
-func NewIndex() *Index { return &Index{pos: map[string]int{}} }
-
-// Put adds or replaces one title's vector.
-func (ix *Index) Put(id string, vec []float32) {
-	v := normalize(vec)
-	ix.mu.Lock()
-	defer ix.mu.Unlock()
-	if i, ok := ix.pos[id]; ok {
-		ix.vecs[i] = v
-		return
-	}
-	ix.pos[id] = len(ix.ids)
-	ix.ids = append(ix.ids, id)
-	ix.vecs = append(ix.vecs, v)
-}
-
-func (ix *Index) Len() int {
-	ix.mu.RLock()
-	defer ix.mu.RUnlock()
-	return len(ix.ids)
-}
-
-// Top returns up to k title ids, most similar to query first.
-func (ix *Index) Top(query []float32, k int) []string {
-	q := normalize(query)
-	ix.mu.RLock()
-	type hit struct {
-		id    string
-		score float32
-	}
-	hits := make([]hit, 0, len(ix.ids))
-	for i, v := range ix.vecs {
-		if len(v) != len(q) {
-			continue
-		}
-		var s float32
-		for j := range v {
-			s += v[j] * q[j]
-		}
-		hits = append(hits, hit{ix.ids[i], s})
-	}
-	ix.mu.RUnlock()
-	sort.Slice(hits, func(a, b int) bool { return hits[a].score > hits[b].score })
-	if len(hits) > k {
-		hits = hits[:k]
-	}
-	out := make([]string, len(hits))
-	for i, h := range hits {
-		out[i] = h.id
-	}
-	return out
-}
-
-func normalize(v []float32) []float32 {
-	var n float64
-	for _, x := range v {
-		n += float64(x) * float64(x)
-	}
-	out := make([]float32, len(v))
-	if n == 0 {
-		return out
-	}
-	inv := float32(1 / math.Sqrt(n))
+// VectorLiteral is pgvector's text form, "[0.1,0.2,...]" (cast with ::vector).
+func VectorLiteral(v []float32) string {
+	var b strings.Builder
+	b.Grow(len(v) * 10)
+	b.WriteByte('[')
 	for i, x := range v {
-		out[i] = x * inv
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatFloat(float64(x), 'g', -1, 32))
 	}
-	return out
+	b.WriteByte(']')
+	return b.String()
 }
 
-// Service ties the embedder, the index and the database together.
+// Service ties the embedder and the database together.
 type Service struct {
-	cfg   Config
-	pool  *pgxpool.Pool
-	emb   Embedder
-	index *Index
+	cfg  Config
+	pool *pgxpool.Pool
+	emb  Embedder
 
 	cacheMu sync.Mutex
 	cache   map[string][]float32 // recent queries
@@ -179,7 +121,7 @@ func New(cfg Config, pool *pgxpool.Pool, embedURL string) *Service {
 }
 
 func NewWith(cfg Config, pool *pgxpool.Pool, emb Embedder) *Service {
-	return &Service{cfg: cfg, pool: pool, emb: emb, index: NewIndex(), cache: map[string][]float32{}}
+	return &Service{cfg: cfg, pool: pool, emb: emb, cache: map[string][]float32{}}
 }
 
 // CleanQuery trims a visitor's text and caps its length; "" = no search.
@@ -191,67 +133,92 @@ func CleanQuery(q string) string {
 	return q
 }
 
+// queryVector embeds a visitor's text (cached: the same search, any case and
+// spacing, is embedded once).
+func (s *Service) queryVector(ctx context.Context, query string) ([]float32, error) {
+	key := strings.ToLower(CleanQuery(query))
+	s.cacheMu.Lock()
+	vec, ok := s.cache[key]
+	s.cacheMu.Unlock()
+	if ok {
+		return vec, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	vecs, err := s.emb.Embed(ctx, []string{key})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	s.cacheMu.Lock()
+	if len(s.cache) >= 1000 {
+		s.cache = map[string][]float32{}
+	}
+	s.cache[key] = vecs[0]
+	s.cacheMu.Unlock()
+	return vecs[0], nil
+}
+
+// searchSQL: the k nearest titles. hnsw.ef_search must be at least k, or the
+// HNSW index returns fewer rows (its default is 40).
+const searchSQL = `SELECT title_id::text FROM title_embeddings
+	WHERE model = $1
+	ORDER BY embedding <=> $2::vector
+	LIMIT $3`
+
 // Search ranks the catalog by similarity to query: up to k title ids (uuid
-// strings), best first.
+// strings), best first. nil for an empty query.
 func (s *Service) Search(ctx context.Context, query string, k int) ([]string, error) {
 	if s == nil {
 		return nil, ErrUnavailable
 	}
-	key := strings.ToLower(CleanQuery(query))
-	if key == "" {
+	if CleanQuery(query) == "" {
 		return nil, nil
 	}
-	s.cacheMu.Lock()
-	vec, ok := s.cache[key]
-	s.cacheMu.Unlock()
-	if !ok {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		vecs, err := s.emb.Embed(ctx, []string{key})
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
-		}
-		vec = vecs[0]
-		s.cacheMu.Lock()
-		if len(s.cache) >= 1000 {
-			s.cache = map[string][]float32{}
-		}
-		s.cache[key] = vec
-		s.cacheMu.Unlock()
-	}
-	return s.index.Top(vec, k), nil
-}
-
-// EnsureTable creates title_embeddings (no FK: orphans are cleaned at Load).
-func (s *Service) EnsureTable(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS title_embeddings (
-		title_id   uuid PRIMARY KEY,
-		model      text NOT NULL,
-		embedding  real[] NOT NULL,
-		created_at timestamptz NOT NULL DEFAULT now()
-	)`)
-	return err
-}
-
-// Load drops rows of deleted titles and reads the rest into memory.
-func (s *Service) Load(ctx context.Context) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM title_embeddings e WHERE NOT EXISTS (SELECT 1 FROM `+s.cfg.TitleTable+` t WHERE t.id = e.title_id)`); err != nil {
-		return err
-	}
-	rows, err := s.pool.Query(ctx, `SELECT title_id::text, embedding FROM title_embeddings WHERE model = $1`, Model)
+	vec, err := s.queryVector(ctx, query)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var vec []float32
-		if err := rows.Scan(&id, &vec); err != nil {
+	ids := []string{}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL hnsw.ef_search = %d", max(k, 40))); err != nil {
 			return err
 		}
-		s.index.Put(id, vec)
+		rows, err := tx.Query(ctx, searchSQL, Model, VectorLiteral(vec), k)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return ids, err
+}
+
+// EnsureTable creates title_embeddings and its HNSW index (no FK: rows of
+// deleted titles are cleaned at start). The extension was created once by
+// the postgres superuser on Oracle; IF NOT EXISTS is a no-op then.
+func (s *Service) EnsureTable(ctx context.Context) error {
+	for _, sql := range []string{
+		`CREATE EXTENSION IF NOT EXISTS vector`,
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS title_embeddings (
+			title_id   uuid PRIMARY KEY,
+			model      text NOT NULL,
+			embedding  vector(%d) NOT NULL,
+			created_at timestamptz NOT NULL DEFAULT now()
+		)`, Dims),
+		// Same name and definition as in internal/dbindex.
+		`CREATE INDEX IF NOT EXISTS title_embeddings_hnsw ON title_embeddings USING hnsw (embedding vector_cosine_ops)`,
+	} {
+		if _, err := s.pool.Exec(ctx, sql); err != nil {
+			return err
+		}
 	}
-	return rows.Err()
+	return nil
+}
+
+// Cleanup drops the rows of deleted titles; how many.
+func (s *Service) Cleanup(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM title_embeddings e WHERE NOT EXISTS (SELECT 1 FROM `+s.cfg.TitleTable+` t WHERE t.id = e.title_id)`)
+	return tag.RowsAffected(), err
 }
 
 // pendingSQL: titles without an embedding of the current model, newest first.
@@ -304,21 +271,21 @@ func (s *Service) IndexBatch(ctx context.Context, n int) (int, error) {
 	}
 	batch := &pgx.Batch{}
 	for i, id := range ids {
-		batch.Queue(`INSERT INTO title_embeddings (title_id, model, embedding) VALUES ($1, $2, $3)
-			ON CONFLICT (title_id) DO UPDATE SET model = EXCLUDED.model, embedding = EXCLUDED.embedding, created_at = now()`, id, Model, vecs[i])
+		if len(vecs[i]) != Dims {
+			return 0, fmt.Errorf("embed: %d dims, want %d", len(vecs[i]), Dims)
+		}
+		batch.Queue(`INSERT INTO title_embeddings (title_id, model, embedding) VALUES ($1, $2, $3::vector)
+			ON CONFLICT (title_id) DO UPDATE SET model = EXCLUDED.model, embedding = EXCLUDED.embedding, created_at = now()`, id, Model, VectorLiteral(vecs[i]))
 	}
 	if err := s.pool.SendBatch(ctx, batch).Close(); err != nil {
 		return 0, err
 	}
-	for i, id := range ids {
-		s.index.Put(id, vecs[i])
-	}
 	return len(ids), nil
 }
 
-// Start loads the index and keeps embedding new titles in the background:
-// small batches with a pause (the backfill shares the VM's CPU with the site),
-// then a check every 5 minutes.
+// Start keeps embedding new titles in the background: small batches with a
+// pause (the backfill shares the VM's CPU with the site), then a check every
+// 5 minutes.
 func (s *Service) Start(ctx context.Context) {
 	if s == nil {
 		log.Printf("semantic: EMBED_URL not set, search by description is off")
@@ -330,10 +297,12 @@ func (s *Service) Start(ctx context.Context) {
 			log.Printf("semantic: table: %v", err)
 			return
 		}
-		if err := s.Load(ctx); err != nil {
-			log.Printf("semantic: load: %v", err)
+		if n, err := s.Cleanup(ctx); err != nil {
+			log.Printf("semantic: cleanup: %v", err)
+		} else if n > 0 {
+			log.Printf("semantic: removed %d embeddings of deleted %s", n, s.cfg.TitleTable)
 		}
-		log.Printf("semantic: %d %s in the index", s.index.Len(), s.cfg.TitleTable)
+		done := 0
 		for {
 			n, err := s.IndexBatch(ctx, 8)
 			switch {
@@ -341,8 +310,13 @@ func (s *Service) Start(ctx context.Context) {
 				log.Printf("semantic: index batch: %v", err)
 				time.Sleep(time.Minute)
 			case n == 0:
+				if done > 0 {
+					log.Printf("semantic: embedded %d %s", done, s.cfg.TitleTable)
+					done = 0
+				}
 				time.Sleep(5 * time.Minute)
 			default:
+				done += n
 				time.Sleep(2 * time.Second)
 			}
 		}
