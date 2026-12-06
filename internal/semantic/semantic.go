@@ -37,6 +37,10 @@ const Model = "bge-m3"
 // Dims is bge-m3's vector size (the column type).
 const Dims = 1024
 
+// indexBatchSize: titles per embed call while indexing. Both services share
+// the embed container (2 CPUs, ~1.3 s per description), so batches stay small.
+const indexBatchSize = 4
+
 // MaxQueryLen caps what a visitor can send (runes).
 const MaxQueryLen = 200
 
@@ -117,7 +121,7 @@ func New(cfg Config, pool *pgxpool.Pool, embedURL string) *Service {
 	if embedURL == "" {
 		return nil
 	}
-	return NewWith(cfg, pool, &Ollama{URL: embedURL, Client: &http.Client{Timeout: 60 * time.Second}})
+	return NewWith(cfg, pool, &Ollama{URL: embedURL, Client: &http.Client{Timeout: 3 * time.Minute}})
 }
 
 func NewWith(cfg Config, pool *pgxpool.Pool, emb Embedder) *Service {
@@ -304,7 +308,7 @@ func (s *Service) Start(ctx context.Context) {
 		}
 		done := 0
 		for {
-			n, err := s.IndexBatch(ctx, 8)
+			n, err := s.IndexBatch(ctx, indexBatchSize)
 			switch {
 			case err != nil:
 				log.Printf("semantic: index batch: %v", err)
