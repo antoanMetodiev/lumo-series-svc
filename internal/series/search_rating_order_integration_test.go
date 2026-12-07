@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -116,16 +117,7 @@ func TestDiscoverAbout_EachGroupBestRatedFirst(t *testing.T) {
 		return out
 	}
 
-	var want []string
-	for i := 30; i >= 1; i-- {
-		if i != 5 {
-			want = append(want, fmt.Sprintf("A%02d", i))
-		}
-	}
-	want = append(want, "A05")
-	for i := 35; i >= 31; i-- {
-		want = append(want, fmt.Sprintf("A%02d", i))
-	}
+	want := expectedAboutOrder(t, n)
 	if got := page(nil, 100, 0); !slices.Equal(got, want) {
 		t.Fatalf("order = %v\nwant    %v", got, want)
 	}
@@ -140,4 +132,31 @@ func TestDiscoverAbout_EachGroupBestRatedFirst(t *testing.T) {
 	if got, want := page(&year, 10, 0), []string{"A07", "A02", "A33"}; !slices.Equal(got, want) {
 		t.Fatalf("year 1999 = %v, want %v", got, want)
 	}
+}
+
+// expectedAboutOrder: A01 … An ranked by similarity, rating rising with the
+// rank, A05 unrated → each group of aboutRatingBucket in reverse, A05 last
+// of its group.
+func expectedAboutOrder(t *testing.T, n int) []string {
+	t.Helper()
+	b, err := strconv.Atoi(aboutRatingBucket)
+	if err != nil || b < 1 {
+		t.Fatalf("aboutRatingBucket = %q", aboutRatingBucket)
+	}
+	var want []string
+	for start := 0; start < n; start += b {
+		end := min(start+b, n)
+		unrated := false
+		for i := end; i > start; i-- {
+			if i == 5 {
+				unrated = true
+				continue
+			}
+			want = append(want, fmt.Sprintf("A%02d", i))
+		}
+		if unrated {
+			want = append(want, "A05")
+		}
+	}
+	return want
 }
