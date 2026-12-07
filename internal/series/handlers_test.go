@@ -110,53 +110,53 @@ func TestWriteServiceError_UnknownError_500(t *testing.T) {
 // return before ever calling h.svc, so these are safe to exercise with a
 // nil Service/GenerateService (a real call would need a database). ---
 
-func TestGetNext10Comments_InvalidSeriesID_Returns500(t *testing.T) {
+func TestGetNext10Comments_InvalidSeriesID_Returns400(t *testing.T) {
 	h := &Handlers{}
 	r := httptest.NewRequest(http.MethodGet, "/get-next-10-series-comments?currentCinemaRecordId=not-a-uuid", nil)
 	rec := httptest.NewRecorder()
 
 	h.getNext10Comments(rec, r)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("status = %d, want 500 for an invalid currentCinemaRecordId", rec.Code)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 for an invalid currentCinemaRecordId", rec.Code)
 	}
 }
 
-func TestGetNext10Comments_MissingSeriesID_Returns500(t *testing.T) {
+func TestGetNext10Comments_MissingSeriesID_Returns400(t *testing.T) {
 	h := &Handlers{}
 	r := httptest.NewRequest(http.MethodGet, "/get-next-10-series-comments", nil)
 	rec := httptest.NewRecorder()
 
 	h.getNext10Comments(rec, r)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("status = %d, want 500 when currentCinemaRecordId is missing entirely", rec.Code)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 when currentCinemaRecordId is missing entirely", rec.Code)
 	}
 }
 
-func TestGetSeriesCommentsReactions_InvalidCommentID_Returns500(t *testing.T) {
+func TestGetSeriesCommentsReactions_InvalidCommentID_Returns400(t *testing.T) {
 	h := &Handlers{}
 	r := httptest.NewRequest(http.MethodGet, "/get-series-comments-reactions?commentIds=not-a-uuid", nil)
 	rec := httptest.NewRecorder()
 
 	h.getSeriesCommentsReactions(rec, r)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("status = %d, want 500 for an invalid id in commentIds", rec.Code)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 for an invalid id in commentIds", rec.Code)
 	}
 }
 
-// TestGetSeriesCommentsReactions_OneValidOneInvalid_Returns500 documents
+// TestGetSeriesCommentsReactions_OneValidOneInvalid_Returns400 documents
 // that a single bad id anywhere in the comma-separated list fails the whole
 // request, matching the loop's early return on the first parse error.
-func TestGetSeriesCommentsReactions_OneValidOneInvalid_Returns500(t *testing.T) {
+func TestGetSeriesCommentsReactions_OneValidOneInvalid_Returns400(t *testing.T) {
 	h := &Handlers{}
 	r := httptest.NewRequest(http.MethodGet, "/get-series-comments-reactions?commentIds=550e8400-e29b-41d4-a716-446655440000,not-a-uuid", nil)
 	rec := httptest.NewRecorder()
 
 	h.getSeriesCommentsReactions(rec, r)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("status = %d, want 500 when any id in the list fails to parse", rec.Code)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 when any id in the list fails to parse", rec.Code)
 	}
 }

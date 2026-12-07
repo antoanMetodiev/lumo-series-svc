@@ -526,7 +526,7 @@ func (h *Handlers) getNext10Comments(w http.ResponseWriter, r *http.Request) {
 
 	seriesID, err := uuid.Parse(seriesIDStr)
 	if err != nil {
-		http.Error(w, "invalid currentCinemaRecordId", http.StatusInternalServerError)
+		http.Error(w, "invalid currentCinemaRecordId", http.StatusBadRequest) // a bad id is the caller's mistake, not a server error
 		return
 	}
 
@@ -560,7 +560,7 @@ func (h *Handlers) getSeriesCommentsReactions(w http.ResponseWriter, r *http.Req
 		}
 		id, err := uuid.Parse(part)
 		if err != nil {
-			http.Error(w, "invalid commentIds", http.StatusInternalServerError)
+			http.Error(w, "invalid commentIds", http.StatusBadRequest) // a bad id is the caller's mistake, not a server error
 			return
 		}
 		ids = append(ids, id)
