@@ -48,6 +48,12 @@ func (s *Service) aboutCandidates(ctx context.Context, about string) ([]string, 
 // (then genre/year/... filter those, in that order).
 const SemanticLimit = 300
 
+// aboutRatingBucket: a description search shows its closest titles in groups
+// of this many, each group best rated first (owner, 2026-12-07: people most
+// likely want the well-known titles). A group is about one page, so page 1
+// is the 30 closest, best rated on top; relevance still decides the groups.
+const aboutRatingBucket = "30"
+
 func NewService(repo *Repository, gen *GenerateService) *Service {
 	return &Service{repo: repo, gen: gen}
 }

@@ -71,6 +71,17 @@ const seriesSearchMatchSQL = `id IN (
 	SELECT s.id FROM series s JOIN title_translations t ON t.kind = 'tv' AND t.tmdb_id = s.tmdb_id
 	WHERE t.title ILIKE '%' || $1 || '%')`
 
+// seriesSearchOrderSQL ranks title-search matches ($1 = the search text): a
+// title that is exactly the search text first (any case, English or
+// translated), then the best rated (tmdb_rating is text: NULLIF+CAST), then
+// A–Z. People most likely look for the well-known titles (owner, 2026-12-07).
+const seriesSearchOrderSQL = ` ORDER BY
+	(LOWER(title) = LOWER($1) OR EXISTS (
+		SELECT 1 FROM title_translations tt
+		WHERE tt.kind = 'tv' AND tt.tmdb_id = series.tmdb_id AND LOWER(tt.title) = LOWER($1))) DESC,
+	CAST(NULLIF(tmdb_rating, '') AS DOUBLE PRECISION) DESC NULLS LAST,
+	title ASC, id ASC`
+
 func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (int64, error) {
 	var count int64
 	err := r.pool.QueryRow(ctx,
@@ -82,7 +93,7 @@ func (r *Repository) FindSeriesCountByTitle(ctx context.Context, title string) (
 func (r *Repository) FindByTitleOrSearchTag(ctx context.Context, title string) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text, COALESCE(has_bg_audio, false)
-		 FROM series WHERE `+seriesSearchMatchSQL,
+		 FROM series WHERE `+seriesSearchMatchSQL+seriesSearchOrderSQL,
 		title)
 	if err != nil {
 		return nil, err
@@ -131,6 +142,8 @@ func (r *Repository) DiscoverSeries(ctx context.Context, genre, year, actorName,
 		AND (NOT $8 OR s.has_bg_audio)
 		AND ($9::uuid[] IS NULL OR s.id = ANY($9::uuid[]))
 		ORDER BY
+		  (array_position($9::uuid[], s.id) - 1) / `+aboutRatingBucket+` ASC NULLS LAST,
+		  CASE WHEN $9::uuid[] IS NOT NULL THEN CAST(NULLIF(s.tmdb_rating, '') AS DOUBLE PRECISION) END DESC NULLS LAST,
 		  array_position($9::uuid[], s.id) ASC NULLS LAST,
 		  CASE WHEN $4 = 'top_rated' THEN CAST(NULLIF(s.tmdb_rating, '') AS DOUBLE PRECISION) END DESC NULLS LAST,
 		  CASE WHEN $4 = 'oldest' THEN s.release_date END ASC,
@@ -289,7 +302,7 @@ func (r *Repository) GetActorLatestSeries(ctx context.Context, imdbID string) ([
 func (r *Repository) SearchSeriesMatchingResults(ctx context.Context, searchTitle string, limit, offset int) ([]models.CinemaRecordResponse, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, tmdb_id, title, poster_img_url, release_date, tmdb_rating, genres, special_text, COALESCE(has_bg_audio, false)
-		 FROM series WHERE `+seriesTitleMatchSQL+` ORDER BY title ASC LIMIT $2 OFFSET $3`, searchTitle, limit, offset)
+		 FROM series WHERE `+seriesTitleMatchSQL+seriesSearchOrderSQL+` LIMIT $2 OFFSET $3`, searchTitle, limit, offset)
 	if err != nil {
 		return nil, err
 	}
