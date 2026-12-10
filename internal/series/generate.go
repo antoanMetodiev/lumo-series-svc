@@ -118,18 +118,23 @@ func (g *GenerateService) processOneSeries(ctx context.Context, seriesJSON map[s
 	// CompletableFutures, joined before deciding whether to keep the series.
 	var wg sync.WaitGroup
 	var castActors []models.Actor
+	var castOK bool
 	var images []models.SeriesImage
 	var imagesOK bool
 	series := &models.Series{}
 	var seasonsOK bool
 
 	wg.Add(3)
-	go func() { defer wg.Done(); castActors = g.extractActors(castURL) }()
+	go func() { defer wg.Done(); castActors, castOK = g.extractActors(castURL) }()
 	go func() { defer wg.Done(); images, imagesOK = g.extractImages(seriesID) }()
 	go func() { defer wg.Done(); seasonsOK = g.extractSeasons(seriesID, series) }()
 	wg.Wait()
 
-	if len(castActors) == 0 {
+	// No cast on TMDB is fine (Black Mirror, Flow): the details page says so.
+	// Only a failed credits call skips the series, so it isn't saved without
+	// the cast it really has.
+	if !castOK {
+		log.Printf("processOneSeries: skipping %q (tmdbId=%s): TMDB credits unavailable", title, seriesID)
 		return
 	}
 	if !imagesOK {
@@ -314,10 +319,12 @@ func (g *GenerateService) extractSeasonDetails(seriesID, seasonNumber string, se
 }
 
 // extractActors mirrors UtilMethods.extractActors + extractDeepActorInfoAsync.
-func (g *GenerateService) extractActors(castURL string) []models.Actor {
+// ok=false means the credits call itself failed; an empty cast with ok=true
+// means TMDB lists nobody.
+func (g *GenerateService) extractActors(castURL string) (cast []models.Actor, ok bool) {
 	body, status, err := g.tmdb.Get(castURL)
 	if err != nil || status != 200 || body == nil {
-		return nil
+		return nil, false
 	}
 
 	castArr := tmdb.Arr(body, "cast")
@@ -344,7 +351,7 @@ func (g *GenerateService) extractActors(castURL string) []models.Actor {
 			out = append(out, *a)
 		}
 	}
-	return out
+	return out, true
 }
 
 // extractDeepActorInfo mirrors UtilMethods.extractDeepActorInfoAsync.
